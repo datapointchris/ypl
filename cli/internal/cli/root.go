@@ -228,13 +228,15 @@ func executeTree(ctx context.Context, root *cobra.Command, update autoupdate.Con
 }
 
 // Where a not-found sends somebody, attached to the commands whose reference
-// the server did not recognize. Each is a sentence, a colon, and the command.
-// A playlist has none: its not-found lists every playlist instead, which
-// namingPlaylists writes, because the whole set is one request away. A video
-// and a play are pointed at, since those sets grow without bound.
+// the server did not recognize. Each is a sentence, a colon, and the command,
+// bare. goclikit prints a hint only when the words after its colon resolve to a
+// command in the tree, so a quote around the command would drop it. A playlist
+// has none: its not-found lists every playlist instead, which namingPlaylists
+// writes, because the whole set is one request away. A video and a play are
+// pointed at, since those sets grow without bound.
 const (
-	hintVideos = "Every video in the library: `ypl videos list`"
-	hintPlays  = "The plays lately: `ypl plays list`"
+	hintVideos = "Every video in the library: ypl videos list"
+	hintPlays  = "The plays lately: ypl plays list"
 )
 
 // notFound reports whether err is the server saying nothing answers to a

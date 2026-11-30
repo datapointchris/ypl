@@ -215,6 +215,13 @@ func TestARefusalFromTheServerCarriesItsOwnSentence(t *testing.T) {
 		t.Fatalf("stderr = %q, want the server's own sentence", got.err)
 	}
 
+	// A video's not-found carries the command its tree declares, which only
+	// reaches the terminal where goclikit can resolve it.
+	missing := newFixture(t, refuses(http.StatusNotFound, "not_found", "video nope not found"))
+	if got := missing.run("videos", "show", "nope"); !strings.Contains(got.err, hintVideos) {
+		t.Errorf("stderr = %q, want the declared hint %q under the refusal", got.err, hintVideos)
+	}
+
 	// The not-found hint replaces the text it is handed, so it is handed all
 	// of it. A refused edit carries where its buffer was kept beside the
 	// server's sentence, and that is the only copy of the rearranging left.
@@ -474,13 +481,24 @@ func TestEverySuggestedCommandExists(t *testing.T) {
 	}
 
 	// A not-found's hints are printed only when a server refuses, so they are
-	// read off the tree, where every one of them is, rather than off a run.
+	// read off the tree, where every one of them is, rather than off a run. Each
+	// is read as goclikit reads it before printing: the command is what follows
+	// the first ": ", starting with the program's name. A hint goclikit cannot
+	// read that way is one it leaves out, so the refusal prints with none.
 	annotated := 0
 	var walk func(cmd *cobra.Command)
 	walk = func(cmd *cobra.Command) {
-		for _, hint := range hinted.FindAllStringSubmatch(cmd.Annotations[goclikit.RecoveryHintsAnnotation], -1) {
-			said[hint[1]] = true
-			annotated++
+		if joined := cmd.Annotations[goclikit.RecoveryHintsAnnotation]; joined != "" {
+			for _, hint := range strings.Split(joined, "\n") {
+				_, line, _ := strings.Cut(hint, ": ")
+				command, ok := strings.CutPrefix(line, "ypl ")
+				if !ok {
+					t.Errorf("%s declares the hint %q, which goclikit leaves out for naming no ypl command after its colon", cmd.CommandPath(), hint)
+					continue
+				}
+				said[command] = true
+				annotated++
+			}
 		}
 		for _, child := range cmd.Commands() {
 			walk(child)
