@@ -103,8 +103,14 @@ func newRootCommand(a *app) *cobra.Command {
 	}
 	goclikit.AsNamespace(root)
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		if id, ok := dashedVideoID(err); ok {
-			err = fmt.Errorf("%w; a video id that starts with a dash goes after --: `%s -- %s`", err, cmd.CommandPath(), id)
+		token, refused := refusedFlag(err)
+		switch {
+		// Every option yt-dlp takes is one ytdlp itself does not, so a refused
+		// one is nearly always an option meant for yt-dlp.
+		case refused && cmd.Name() == "ytdlp":
+			err = fmt.Errorf("%w; %s", err, ytdlpArgumentsGoAfterDash(cmd.CommandPath(), shellQuoted(token)+" <link>"))
+		case refused && youtube.IsVideoID(token):
+			err = fmt.Errorf("%w; a video id that starts with a dash goes after --: `%s -- %s`", err, cmd.CommandPath(), token)
 		}
 		return goclikit.UsageError(err)
 	})
@@ -193,19 +199,18 @@ func helpOnTheNamedCommand(cmd *cobra.Command, args []string) error {
 	return target.Help()
 }
 
-// dashedVideoID is the video id a flag parser refused as a flag, and false when
-// err refused anything else. A YouTube id can open with a dash, and one copied
-// from a list then reads as a run of unknown short flags.
-func dashedVideoID(err error) (string, bool) {
+// refusedFlag is the word a flag parser refused as naming no flag, and false
+// when err refused something else. A YouTube id can open with a dash, and one
+// copied from a list then reads as a run of unknown short flags.
+func refusedFlag(err error) (string, bool) {
 	var unknown *pflag.NotExistError
 	if !errors.As(err, &unknown) {
 		return "", false
 	}
-	token := "--" + unknown.GetSpecifiedName()
 	if shorts := unknown.GetSpecifiedShortnames(); shorts != "" {
-		token = "-" + shorts
+		return "-" + shorts, true
 	}
-	return token, youtube.IsVideoID(token)
+	return "--" + unknown.GetSpecifiedName(), true
 }
 
 // Execute runs the command tree and returns the process exit code, writing

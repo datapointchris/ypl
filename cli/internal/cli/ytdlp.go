@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/datapointchris/goclikit"
 	"github.com/spf13/cobra"
@@ -35,7 +36,7 @@ func (a *app) ytdlpCommand() *cobra.Command {
 			"  ypl ytdlp -- -J <link>             the video's details, as JSON",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.ArgsLenAtDash() != 0 {
-				return goclikit.UsageError(errors.New("yt-dlp's arguments go after --, as in `ypl ytdlp -- --skip-download <link>`"))
+				return goclikit.UsageError(errors.New(ytdlpArgumentsGoAfterDash(cmd.CommandPath(), typedLine(args))))
 			}
 			dir, err := os.Getwd()
 			if err != nil {
@@ -84,6 +85,35 @@ func (a *app) ytdlpCommand() *cobra.Command {
 			return exitCode(1)
 		},
 	}
+}
+
+// ytdlpArgumentsGoAfterDash is the sentence a ytdlp line typed without -- is
+// refused with. It ends on the line that runs, with path the command's own and
+// tail the words to hand yt-dlp, already quoted for a shell.
+func ytdlpArgumentsGoAfterDash(path, tail string) string {
+	return fmt.Sprintf("yt-dlp's arguments go after --, as in `%s -- %s`", path, tail)
+}
+
+// typedLine is args quoted for a shell, so the line the refusal prints runs as
+// printed. Given nothing, it is an example of a line yt-dlp takes.
+func typedLine(args []string) string {
+	if len(args) == 0 {
+		return "--skip-download <link>"
+	}
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		quoted[i] = shellQuoted(arg)
+	}
+	return strings.Join(quoted, " ")
+}
+
+// shellQuoted is word as a POSIX shell reads it back, left bare where no
+// character in it means anything to the shell.
+func shellQuoted(word string) string {
+	if word != "" && strings.Trim(word, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:,=+@%") == "" {
+		return word
+	}
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
 // ytdlpStoppedAtLimit is yt-dlp's exit code for a run that stopped at
