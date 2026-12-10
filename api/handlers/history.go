@@ -62,6 +62,12 @@ func (h *Handlers) ReadHistoryWith(reader HistoryReader, sealer *jarseal.Sealer)
 	h.history = &historyReads{reader: reader, sealer: sealer}
 }
 
+// ReadNoHistory records why the server reads no watch history, which the
+// history and session routes give as the cause of their 503.
+func (h *Handlers) ReadNoHistory(reason string) {
+	h.historyAbsent = reason
+}
+
 // historyEntry is a library video the watch history holds, at its place in the
 // history, 1 being the newest. ResumeSeconds is where YouTube's resume point
 // sits in it, worked out from a whole percentage of its length and so
@@ -142,13 +148,18 @@ func resumeSeconds(percent *int, duration sql.NullInt64) *int64 {
 	return &seconds
 }
 
-// historyUnavailable answers 503 where the server has no yt-dlp to read the
-// history with, and reports whether it answered.
+// historyUnavailable answers 503 where the server has nothing to read the
+// history with, naming the cause ReadNoHistory recorded, and reports whether it
+// answered.
 func (h *Handlers) historyUnavailable(w http.ResponseWriter) bool {
 	if h.history != nil {
 		return false
 	}
-	wire.Refuse(w, http.StatusServiceUnavailable, wire.CodeYouTubeReadsUnavailable, "this server reads no watch history: it has no yt-dlp")
+	message := "this server reads no watch history"
+	if h.historyAbsent != "" {
+		message += ": " + h.historyAbsent
+	}
+	wire.Refuse(w, http.StatusServiceUnavailable, wire.CodeYouTubeReadsUnavailable, "%s", message)
 	return true
 }
 

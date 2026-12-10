@@ -312,7 +312,8 @@ is refused with 422 `cookie_jar_signed_out`, and the session already held is kep
 signed out later answers 502 `youtube_signed_out` and is recorded, and `GET /api/v1/status`
 answers the session's `last_ok_ts` and `last_refused_ts` under `youtube_session`, so a refusal
 later than the last ok read is the jar to export again. With no session, the history answers 409
-`youtube_session_missing`, and a server with no `yt-dlp` answers 503 `youtube_reads_unavailable`.
+`youtube_session_missing`. A server with no `yt-dlp` or no `YOUTUBE_COOKIE_KEY` answers 503
+`youtube_reads_unavailable`, and its message names which of the two it lacks.
 While the door's pause holds, the history answers 503 `youtube_reads_paused` without reading,
 because a read sent into a refusal can turn it into a block on the account.
 

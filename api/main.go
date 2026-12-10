@@ -245,13 +245,15 @@ func start(ctx context.Context) error {
 		drain := api.Drain
 		if door != nil {
 			api.ReadVideosWith(door, publicHost)
-			if sealer != nil {
-				api.ReadHistoryWith(door, sealer)
-			}
 			drain = func() {
 				api.Drain()
 				door.Close()
 			}
+		}
+		if door != nil && sealer != nil {
+			api.ReadHistoryWith(door, sealer)
+		} else {
+			api.ReadNoHistory(historyAbsence(door == nil, sealer == nil))
 		}
 		if !hold.open(handler(api, provider, metadata), drain) {
 			return
@@ -502,6 +504,20 @@ func cookieSealer() (*jarseal.Sealer, error) {
 		return nil, fmt.Errorf("YOUTUBE_COOKIE_KEY: %w", err)
 	}
 	return sealer, nil
+}
+
+// historyAbsence is why the server reads no watch history: it found no yt-dlp
+// to read it with, YOUTUBE_COOKIE_KEY is unset so no session can be sealed, or
+// both. The history routes answer it in their 503.
+func historyAbsence(noYtdlp, noKey bool) string {
+	switch {
+	case noYtdlp && noKey:
+		return "it has no yt-dlp, and YOUTUBE_COOKIE_KEY is unset"
+	case noYtdlp:
+		return "it has no yt-dlp"
+	default:
+		return "YOUTUBE_COOKIE_KEY is unset"
+	}
 }
 
 // envOr reads key, treating an empty value as unset. An exported empty PORT

@@ -52,8 +52,10 @@ type Handlers struct {
 	// draining is closed once Drain is called.
 	draining  chan struct{}
 	drainOnce sync.Once
-	// history reads the watch history, and is nil on a server with no yt-dlp.
-	history *historyReads
+	// history reads the watch history. It is nil on a server with no yt-dlp or
+	// no key to seal the session under, and historyAbsent then says which.
+	history       *historyReads
+	historyAbsent string
 	// videos reads captions, transcripts and audio through the yt-dlp door, and
 	// is nil on a server with no yt-dlp.
 	videos *videoReads
