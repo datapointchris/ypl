@@ -56,7 +56,12 @@ FROM debian:13.8-slim
 # ca-certificates because every door out of this process is HTTPS. tzdata
 # because an operator setting TZ needs a zone database to resolve it against.
 # wget because a container healthcheck probes /ready with it.
+#
+# The upgrade takes the Debian security fixes released since the base tag was
+# built. The tag names a point release, and its packages stay as they were
+# when the tag was built.
 RUN apt-get update && \
+    apt-get upgrade -y && \
     apt-get install -y --no-install-recommends ca-certificates tzdata wget && \
     rm -rf /var/lib/apt/lists/*
 
