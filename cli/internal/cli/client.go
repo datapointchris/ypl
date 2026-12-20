@@ -23,9 +23,7 @@ var errNeedsLogin = errors.New("not logged in")
 // newAPIClient is a client for the configured server, signed in as this
 // machine or as the service client YPL_CLIENT_SECRET selects. The oauth2 client
 // adds the bearer token to every request and renews it when it expires, so no
-// command here holds one. It tries the file's api_tried_first in order before
-// api, and moves on only where a connection could not be opened. Each address
-// tried first gets a second to open one.
+// command here holds one.
 //
 // Each request also carries the trace and baggage the CLI was started under,
 // in TRACEPARENT, TRACESTATE and BAGGAGE, so the server's span for it sits
@@ -43,15 +41,10 @@ func newAPIClient(ctx context.Context) (*api.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("prepare the API client: %w", err)
 	}
-	triedFirst, err := config.TriedFirst(deployment)
-	if err != nil {
-		return nil, err
-	}
 	httpClient := &http.Client{Transport: goclikit.TraceForwardingTransport(&oauth2.Transport{
 		Source: oauth2.ReuseTokenSource(nil, source),
-		Base:   api.ServerTransport(),
 	})}
-	return api.New(append(triedFirst, deployment.API.Value), httpClient), nil
+	return api.New(deployment.API.Value, httpClient), nil
 }
 
 // tokenSource is the config file's token_command where it names one, the

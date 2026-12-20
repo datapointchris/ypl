@@ -311,19 +311,9 @@ client_id = "ypl-cli-laptop"
 
 `--api` is the only thing that outranks the file. No environment variable does.
 
-A server reachable by more than one name can list the others under `api_tried_first`, tried in
-order before `api`:
-
-```toml
-api_tried_first = ["http://ypl.lan"]
-```
-
-A command moves to the next address only when it cannot open a connection to one. So a server's
-address on a home network is used at home and skipped elsewhere. An address in the list gets a
-second to accept the connection, so one whose packets are dropped holds a command that long, and
-`api` gets the usual 30 seconds. Each address is sent the token
-`api` is sent, so the list names only that server. An address over plain HTTP belongs on a network
-you trust. `--api` replaces the list with itself.
+Where a home network reaches the server by a shorter route, keep one `api`. Have the home
+network's resolver answer the public name with the server's own address, and serve that name over
+TLS there too.
 
 `ypl auth login <url>` fills in only what the file lacks: `api` from the URL, `issuer` from the
 server's RFC 9728 metadata, and `client_id` from `--client-id` or `ypl-cli-<short hostname>`. It

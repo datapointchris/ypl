@@ -28,7 +28,7 @@ The CLI, on every workstation:
 
 | Door | Package | Reaches | Costs |
 | --- | --- | --- | --- |
-| The ypl server | `cli/internal/api`; `goclilogin` for the metadata | The configured server, at each address `api_tried_first` names in order and then `api`'s, over HTTPS or the HTTP an address names: the API with a bearer token and the trace and baggage `TRACEPARENT`, `TRACESTATE` and `BAGGAGE` handed the CLI, and its RFC 9728 metadata with none, during `ypl auth login <url>` and for an `--api` other than the file's | Nothing |
+| The ypl server | `cli/internal/api`; `goclilogin` for the metadata | The configured server at `api`, over HTTPS or the HTTP that `api` names. The API gets a bearer token, and the `TRACEPARENT`, `TRACESTATE` and `BAGGAGE` that the CLI was handed. The RFC 9728 metadata gets none of them, during `ypl auth login <url>` and for an `--api` other than the file's | Nothing |
 | The identity provider | `goclilogin` | The configured issuer, for discovery and the device grant, or the client-credentials grant where `YPL_CLIENT_SECRET` is set | Nothing, and it is reached on every command |
 | A token command | `goclilogin` | The argv the config file's `token_command` names, once its last token has expired, in place of the identity provider | A subprocess |
 | This machine's keychain | `goclilogin` | The OS keychain, or a mode-600 file where there is none | The refresh token lives there |
