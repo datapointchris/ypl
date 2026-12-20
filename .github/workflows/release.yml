@@ -27,6 +27,9 @@ jobs:
   # cut from a tree that is not the one that passed.
   validate:
     uses: ./.github/workflows/validate.yml
+    permissions:
+      actions: write
+      contents: read
 
   # Whether this push touched the server. Publishing `:latest` restarts whatever
   # watches it, so a commit to the CLI alone must not move it.
