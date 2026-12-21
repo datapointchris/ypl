@@ -23,6 +23,9 @@ const (
 	SourceComment     Source = "comment"
 )
 
+// Sources is every place a read finds a tracklist.
+var Sources = []Source{SourceChapter, SourceDescription, SourceComment}
+
 // MinimumTracks is the fewest timestamped lines a description or a comment
 // holds for them to be a tracklist, and the fewest chapters a video has for
 // them to be one. A comment naming one or two times points at moments of the

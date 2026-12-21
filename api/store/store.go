@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
+	"github.com/datapointchris/ypl/api/merge"
 	"github.com/datapointchris/ypl/api/store/generated"
 	"github.com/datapointchris/ypl/api/tracklist"
 	"github.com/datapointchris/ypl/api/youtube"
@@ -29,13 +30,32 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-// trackSources is the vocabulary tracks.source draws from, upserted on every
-// open: the three places a read finds a tracklist. The upsert never deletes, so
-// a source a store already holds stays with its tracks.
-var trackSources = []generated.UpsertTrackSourceParams{
-	{Source: "chapter", Label: "Chapter", Description: "A chapter of the video, whose start and end are numbers rather than text anything parsed. yt-dlp reports a chapter YouTube marked and one it derived from the description alike"},
-	{Source: "description", Label: "Description", Description: "Parsed from the video description"},
-	{Source: "comment", Label: "Comment", Description: "Parsed from timestamped lines in one of the video's top comments"},
+// described is the label and the description that a lookup row gives one
+// member of its vocabulary.
+type described struct {
+	Label       string
+	Description string
+}
+
+// description is what about says of member, a member that another package
+// declares. The error names a member that about leaves out, because its
+// lookup table would then lack the row that the member's references need.
+func description[M ~string](about map[M]described, member M) (described, error) {
+	said, ok := about[member]
+	if !ok {
+		return described{}, fmt.Errorf("the store describes no %q", member)
+	}
+	return said, nil
+}
+
+// trackSources describes each place a read finds a tracklist, the vocabulary
+// tracks.source draws from. tracklist.Sources says which places there are, and
+// every open upserts a row for each. The upsert never deletes, so a source a
+// store already holds stays with its tracks.
+var trackSources = map[tracklist.Source]described{
+	tracklist.SourceChapter:     {Label: "Chapter", Description: "A chapter of the video, whose start and end are numbers rather than text anything parsed. yt-dlp reports a chapter YouTube marked and one it derived from the description alike"},
+	tracklist.SourceDescription: {Label: "Description", Description: "Parsed from the video description"},
+	tracklist.SourceComment:     {Label: "Comment", Description: "Parsed from timestamped lines in one of the video's top comments"},
 }
 
 // How a sync run ended, the vocabulary sync_runs.outcome draws from.
@@ -102,33 +122,28 @@ var youtubeWriteMethods = []generated.UpsertYouTubeWriteMethodParams{
 	{Method: youtube.MethodPlaylistItemsDelete, Label: "Remove an item", Description: "Removes an item from its playlist"},
 }
 
-// playlistPrivacies is the playlist_privacies vocabulary, upserted on every
-// open. It holds each privacy YouTube reports for a playlist.
-var playlistPrivacies = []generated.UpsertPlaylistPrivacyParams{
-	{Privacy: "public", Label: "Public", Description: "Anyone can find and watch the playlist"},
-	{Privacy: "unlisted", Label: "Unlisted", Description: "Anyone with the link can watch the playlist"},
-	{Privacy: "private", Label: "Private", Description: "Only the channel can see the playlist"},
+// playlistPrivacies describes each privacy YouTube reports for a playlist, the
+// playlist_privacies vocabulary. youtube.Privacies says which privacies there
+// are, and every open upserts a row for each.
+var playlistPrivacies = map[string]described{
+	"public":   {Label: "Public", Description: "Anyone can find and watch the playlist"},
+	"unlisted": {Label: "Unlisted", Description: "Anyone with the link can watch the playlist"},
+	"private":  {Label: "Private", Description: "Only the channel can see the playlist"},
 }
 
-// How YouTube orders a playlist, the vocabulary playlists.sort draws from.
+// How YouTube orders a playlist, the vocabulary playlists.sort draws from, as
+// the playlists table holds it.
 const (
-	SortManual    = "manual"
-	SortAutomatic = "automatic"
+	SortManual    = string(merge.Manual)
+	SortAutomatic = string(merge.Automatic)
 )
 
-// playlistSorts is the playlist_sorts vocabulary, upserted on every open.
-var playlistSorts = []generated.UpsertPlaylistSortParams{
-	{Sort: SortManual, Label: "Manual", Description: "YouTube keeps the order writes put the playlist in, so the push writes positions"},
-	{Sort: SortAutomatic, Label: "Automatic", Description: "YouTube refused a write naming a position, so a merge takes YouTube's order and the push adds a video at the end, until an edit of the order tries positions again"},
-}
-
-// PlaylistSorts is every member of the playlist_sorts vocabulary.
-func PlaylistSorts() []string {
-	sorts := make([]string, len(playlistSorts))
-	for i, sort := range playlistSorts {
-		sorts[i] = sort.Sort
-	}
-	return sorts
+// playlistSorts describes each way YouTube orders a playlist, the
+// playlist_sorts vocabulary. merge.Sorts says which sorts there are, and every
+// open upserts a row for each.
+var playlistSorts = map[merge.Sort]described{
+	merge.Manual:    {Label: "Manual", Description: "YouTube keeps the order writes put the playlist in, so the push writes positions"},
+	merge.Automatic: {Label: "Automatic", Description: "YouTube refused a write naming a position, so a merge takes YouTube's order and the push adds a video at the end, until an edit of the order tries positions again"},
 }
 
 // WriteOutcomes is every member of the youtube_write_outcomes vocabulary.
@@ -576,9 +591,13 @@ func migrate(ctx context.Context, db *sql.DB) error {
 }
 
 func (s *Store) seed(ctx context.Context) error {
-	for _, source := range trackSources {
-		if err := s.Queries.UpsertTrackSource(ctx, source); err != nil {
-			return fmt.Errorf("seed track source %s: %w", source.Source, err)
+	for _, source := range tracklist.Sources {
+		said, err := description(trackSources, source)
+		if err == nil {
+			err = s.Queries.UpsertTrackSource(ctx, generated.UpsertTrackSourceParams{Source: string(source), Label: said.Label, Description: said.Description})
+		}
+		if err != nil {
+			return fmt.Errorf("seed track source %s: %w", source, err)
 		}
 	}
 	for _, outcome := range syncOutcomes {
@@ -591,9 +610,13 @@ func (s *Store) seed(ctx context.Context) error {
 			return fmt.Errorf("seed sync stage %s: %w", stage.Stage, err)
 		}
 	}
-	for _, privacy := range playlistPrivacies {
-		if err := s.Queries.UpsertPlaylistPrivacy(ctx, privacy); err != nil {
-			return fmt.Errorf("seed playlist privacy %s: %w", privacy.Privacy, err)
+	for _, privacy := range youtube.Privacies {
+		said, err := description(playlistPrivacies, privacy)
+		if err == nil {
+			err = s.Queries.UpsertPlaylistPrivacy(ctx, generated.UpsertPlaylistPrivacyParams{Privacy: privacy, Label: said.Label, Description: said.Description})
+		}
+		if err != nil {
+			return fmt.Errorf("seed playlist privacy %s: %w", privacy, err)
 		}
 	}
 	for _, outcome := range youtubeWriteOutcomes {
@@ -606,9 +629,13 @@ func (s *Store) seed(ctx context.Context) error {
 			return fmt.Errorf("seed YouTube write method %s: %w", method.Method, err)
 		}
 	}
-	for _, sort := range playlistSorts {
-		if err := s.Queries.UpsertPlaylistSort(ctx, sort); err != nil {
-			return fmt.Errorf("seed playlist sort %s: %w", sort.Sort, err)
+	for _, sort := range merge.Sorts {
+		said, err := description(playlistSorts, sort)
+		if err == nil {
+			err = s.Queries.UpsertPlaylistSort(ctx, generated.UpsertPlaylistSortParams{Sort: string(sort), Label: said.Label, Description: said.Description})
+		}
+		if err != nil {
+			return fmt.Errorf("seed playlist sort %s: %w", sort, err)
 		}
 	}
 	return nil

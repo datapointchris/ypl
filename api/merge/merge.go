@@ -68,6 +68,9 @@ const (
 	Automatic Sort = "automatic"
 )
 
+// Sorts is every way YouTube orders a playlist that a merge knows.
+var Sorts = []Sort{Manual, Automatic}
+
 // Playlist is what a merge of one playlist reads.
 type Playlist struct {
 	// Base is what YouTube held after the server last read the playlist, with
@@ -117,7 +120,7 @@ type Result struct {
 // An entry holding an item neither the base nor the read has becomes an entry
 // added here again, so its video is pushed rather than lost.
 func Merge(p Playlist) (Result, error) {
-	if p.Sort != Manual && p.Sort != Automatic {
+	if !slices.Contains(Sorts, p.Sort) {
 		return Result{}, fmt.Errorf("merge a playlist sorted %q, which is not a sort a merge knows", p.Sort)
 	}
 	merging := slices.Clone(p.Entries)

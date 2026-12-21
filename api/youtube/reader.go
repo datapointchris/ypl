@@ -37,6 +37,10 @@ type Playlist struct {
 	ItemCount   int64
 }
 
+// Privacies is every privacy YouTube reports for a playlist or a video. A read
+// answering any other is refused as unexpected.
+var Privacies = []string{"public", "unlisted", "private"}
+
 // Item is one slot in a playlist.
 type Item struct {
 	ID         ItemID
@@ -171,9 +175,7 @@ func (c *Channel) readVideos(ctx context.Context, ids []VideoID, parts []string)
 			if resource.Snippet == nil || resource.Status == nil {
 				return nil, fmt.Errorf("%w: video %s lacks its snippet or status", ErrUnexpectedResponse, resource.Id)
 			}
-			switch resource.Status.PrivacyStatus {
-			case "public", "unlisted", "private":
-			default:
+			if !slices.Contains(Privacies, resource.Status.PrivacyStatus) {
 				return nil, fmt.Errorf("%w: video %s has privacy status %q", ErrUnexpectedResponse, resource.Id, resource.Status.PrivacyStatus)
 			}
 			if !slices.Contains(chunk, VideoID(resource.Id)) {
@@ -290,9 +292,7 @@ func playlistFrom(resource *ytapi.Playlist) (Playlist, error) {
 	if resource.ContentDetails != nil {
 		count = resource.ContentDetails.ItemCount
 	}
-	switch resource.Status.PrivacyStatus {
-	case "public", "unlisted", "private":
-	default:
+	if !slices.Contains(Privacies, resource.Status.PrivacyStatus) {
 		return Playlist{}, fmt.Errorf("%w: playlist %s has privacy status %q", ErrUnexpectedResponse, resource.Id, resource.Status.PrivacyStatus)
 	}
 	return Playlist{
