@@ -78,13 +78,16 @@ func (c *Client) DeletePlay(ctx context.Context, name string) error {
 	return c.Delete(ctx, "/api/v1/plays/"+ref(name))
 }
 
+// CodePlayDeleted is the server saying the play a request named was deleted.
+const CodePlayDeleted = "play_deleted"
+
 // PlayDeleted reports whether err is the server saying the play a request
 // named was deleted, which it answers wherever that play is named. It is not a
 // reference mistyped, and a caller that wanted the play gone has what it
 // wanted.
 func PlayDeleted(err error) bool {
 	var refusal *Refusal
-	return errors.As(err, &refusal) && refusal.Code == "play_deleted"
+	return errors.As(err, &refusal) && refusal.Code == CodePlayDeleted
 }
 
 // MaxSuggestions is the most the server draws at once. Suggestions are a draw

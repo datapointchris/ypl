@@ -259,7 +259,7 @@ func notFound(err error) (string, bool) {
 		return "", false
 	}
 	switch refusal.Code {
-	case "not_found", "unknown_reference":
+	case api.CodeNotFound, api.CodeUnknownReference:
 		return err.Error(), true
 	}
 	return "", false

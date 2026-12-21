@@ -62,6 +62,15 @@ type Refusal struct {
 // that its route does not take.
 const CodeUnknownField = "unknown_field"
 
+// The codes of a reference that names nothing the server holds.
+const (
+	// CodeNotFound is the server holding nothing under the name a path gave.
+	CodeNotFound = "not_found"
+	// CodeUnknownReference is a reference outside the path, such as a
+	// playlist a filter names, that matches nothing the server holds.
+	CodeUnknownReference = "unknown_reference"
+)
+
 // Version is the release a server reports it was built from.
 type Version struct {
 	Version string `json:"version"`
