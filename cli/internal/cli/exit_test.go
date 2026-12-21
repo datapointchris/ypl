@@ -35,6 +35,7 @@ func TestEveryInvocationMistakeExitsTwo(t *testing.T) {
 		{"videos", "list", "--min-minutes", "-5"},
 		{"videos", "list", "--max-minutes", "-1"},
 		{"videos", "list", "--min-minutes", "153722867280912931"},
+		{"videos", "list", "--tag", "sunrise", "--tag", "closing"},
 		{"plays", "list", "--limit", "-1"},
 		{"plays", "list", "--limit", "half"},
 		{"next", "--limit", "101"},

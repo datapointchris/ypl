@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -34,6 +35,9 @@ func (a *app) videosListCommand() *cobra.Command {
 		maxMinutes int64
 		limit      int
 		asJSON     bool
+		// tags collects every --tag given, so a second one is refused rather
+		// than replacing the first, as a plain string flag would.
+		tags []string
 	)
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -53,6 +57,13 @@ func (a *app) videosListCommand() *cobra.Command {
 			filter.MaxSeconds = secondsIn(cmd, "max-minutes", maxMinutes)
 			if filter.MinSeconds != nil && filter.MaxSeconds != nil && *filter.MinSeconds > *filter.MaxSeconds {
 				return goclikit.UsageError(fmt.Errorf("--min-minutes %d is more than --max-minutes %d", minMinutes, maxMinutes))
+			}
+			switch len(tags) {
+			case 0:
+			case 1:
+				filter.Tag = tags[0]
+			default:
+				return goclikit.UsageError(errors.New("--tag takes one tag; give the one to filter by"))
 			}
 			client, err := a.client(cmd.Context())
 			if err != nil {
@@ -86,7 +97,7 @@ func (a *app) videosListCommand() *cobra.Command {
 	a.addPlaylistFilter(cmd, &filter.Playlist, "Only the videos this playlist holds")
 	cmd.Flags().StringVar(&filter.Artist, "artist", "", "Only videos whose tracklist names an artist holding this, ignoring case and accents")
 	cmd.Flags().StringVar(&filter.Rated, "rated", "", "Only videos with a like, a dislike or a note, or unrated for those with none")
-	cmd.Flags().StringVar(&filter.Tag, "tag", "", "Only videos a rating tagged with this")
+	cmd.Flags().StringArrayVar(&tags, "tag", nil, "Only videos a rating tagged with this one tag")
 	cmd.Flags().StringVar(&filter.Text, "text", "", "Only videos a rating's message holds this for, ignoring case and accents")
 	completeFlag(cmd, "rated", cobra.FixedCompletions(append(slices.Clone(api.RatingKinds), "unrated"), cobra.ShellCompDirectiveNoFileComp))
 	addMinutes(cmd, "min-minutes", &minMinutes, "Only videos at least this many minutes long; a video whose length is unknown is left out")
