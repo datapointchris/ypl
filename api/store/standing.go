@@ -151,9 +151,9 @@ func PendingPushes(ctx context.Context, q *generated.Queries, now time.Time) ([]
 		for i, entry := range stored {
 			entries[i] = merge.Entry(entry)
 		}
-		writes := merge.PlanAppends(read, entries)
-		if state.Sort == SortManual {
-			writes = merge.Plan(read, entries)
+		writes, err := merge.PlanBySort(merge.Sort(state.Sort), read, entries)
+		if err != nil {
+			return nil, fmt.Errorf("plan the push of %s: %w", id, err)
 		}
 		if len(writes) == 0 {
 			continue

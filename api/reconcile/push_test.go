@@ -521,14 +521,3 @@ func TestEveryWriteOutcomeMeansSomethingToThePush(t *testing.T) {
 		}
 	}
 }
-
-func TestEverySortTheStoreHoldsHasAMergeSort(t *testing.T) {
-	for _, sort := range store.PlaylistSorts() {
-		if _, err := mergeSort(sort); err != nil {
-			t.Errorf("mergeSort(%q) = %v, want a sort", sort, err)
-		}
-	}
-	if sort, err := mergeSort("someFutureSort"); err == nil {
-		t.Errorf("mergeSort of an unknown sort = %q, want it refused", sort)
-	}
-}

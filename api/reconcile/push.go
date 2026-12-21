@@ -45,14 +45,9 @@ func (run *run) push(m merged, priority Priority) error {
 	if err != nil || held {
 		return err
 	}
-	var writes []merge.Write
-	switch m.sort {
-	case merge.Manual:
-		writes = merge.Plan(m.read, m.entries)
-	case merge.Automatic:
-		writes = merge.PlanAppends(m.read, m.entries)
-	default:
-		return fmt.Errorf("push playlist %s sorted %q, which is not a sort a push knows", m.id, m.sort)
+	writes, err := merge.PlanBySort(m.sort, m.read, m.entries)
+	if err != nil {
+		return fmt.Errorf("push playlist %s: %w", m.id, err)
 	}
 	base := unplaced(m.read)
 	for _, w := range writes {

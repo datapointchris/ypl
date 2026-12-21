@@ -113,6 +113,20 @@ func PlanAppends(read []Item, entries []Entry) []Write {
 	return writes
 }
 
+// PlanBySort is the writes that bring read to entries in a playlist sorted
+// sort: Plan's for a manual sort and PlanAppends' for an automatic one. The
+// error names a sort that neither plan is for.
+func PlanBySort(sort Sort, read []Item, entries []Entry) ([]Write, error) {
+	switch sort {
+	case Manual:
+		return Plan(read, entries), nil
+	case Automatic:
+		return PlanAppends(read, entries), nil
+	default:
+		return nil, fmt.Errorf("plan a playlist sorted %q, which is not a sort a plan knows", sort)
+	}
+}
+
 // deletes is a delete of each item of read no entry holds, in read's order, and
 // the ids of the items left.
 func deletes(read []Item, entries []Entry) ([]Write, []string) {

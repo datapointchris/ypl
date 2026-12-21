@@ -747,10 +747,7 @@ func mergeInto(ctx context.Context, tx *store.Tx, id string, confirmedBase []sto
 	if err != nil {
 		return merged{}, merge.Result{}, err
 	}
-	sort, err := mergeSort(state.Sort)
-	if err != nil {
-		return merged{}, merge.Result{}, err
-	}
+	sort := merge.Sort(state.Sort)
 	unanswered, err := unansweredWrite(ctx, tx.Queries, state.UnansweredWriteID)
 	if err != nil {
 		return merged{}, merge.Result{}, err
@@ -778,19 +775,6 @@ func mergeInto(ctx context.Context, tx *store.Tx, id string, confirmedBase []sto
 		return merged{}, merge.Result{}, err
 	}
 	return merged{id: id, revision: revision, sort: sort, read: read, entries: mergeEntries(withIDs), refusedWriteID: after.RefusedWriteID}, result, nil
-}
-
-// mergeSort is the sort a merge reads for a playlist the store holds as sorted
-// stored.
-func mergeSort(stored string) (merge.Sort, error) {
-	switch stored {
-	case store.SortManual:
-		return merge.Manual, nil
-	case store.SortAutomatic:
-		return merge.Automatic, nil
-	default:
-		return "", fmt.Errorf("a playlist is sorted %q, which is not a sort a merge knows", stored)
-	}
 }
 
 // unansweredWrite is the push write id names, as a merge reads it, and nil when
