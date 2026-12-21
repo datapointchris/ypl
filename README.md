@@ -34,6 +34,9 @@ task cli:install                             # or build this checkout into ~/.lo
 docker pull ghcr.io/datapointchris/ypl-api   # the server's image; :sha-<short> names one build and never moves
 ```
 
+A daily run rebuilds the server's image where Debian has a newer package for it. That build is tagged
+`:sha-<short>-r<run>`, after the commit and the run that built it.
+
 A check at most once a day says when a newer release is out. `ypl update` refuses to replace a
 development build.
 

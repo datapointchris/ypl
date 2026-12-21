@@ -59,11 +59,10 @@ FROM debian:13.8-slim
 #
 # The upgrade takes the Debian security fixes released since the base tag was
 # built. The tag names a point release, and its packages stay as they were
-# when the tag was built. The release reuses this layer from its build cache
-# while this instruction and the base above it are unchanged. So a Debian fix
-# published after the cached layer was built reaches the image only once one
-# of them changes. The upgrade installs no recommended package, as the install
-# beside it does not.
+# when the tag was built. The release builds this layer with no cache. Once a
+# day it also asks the published image what Debian would upgrade, and rebuilds
+# when the answer names a package. The upgrade installs no recommended package,
+# as the install beside it does not.
 RUN apt-get update && \
     apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends ca-certificates tzdata wget && \

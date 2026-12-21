@@ -1,8 +1,15 @@
 name: Release
 
+# The daily run publishes the server image where Debian has a newer package for
+# it, so a security fix reaches the image with no commit. The CLI jobs run then
+# too. The concurrency group below keeps one pending run, so a daily run can
+# replace a push's run, and it has to release what that one would have.
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
 
 # Scoped per job rather than here: validate only reads, and it is the job that
 # runs the most third-party code.
@@ -25,16 +32,21 @@ jobs:
   # Called rather than keyed off `workflow_run`, which names a workflow rather
   # than a commit: it reports only that some run finished, so a release can be
   # cut from a tree that is not the one that passed.
+  #
+  # Every job that publishes needs this one, so a dispatch from another branch
+  # publishes nothing.
   validate:
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/validate.yml
     permissions:
       actions: write
       contents: read
 
-  # Whether this push touched the server. Publishing `:latest` restarts whatever
-  # watches it, so a commit to the CLI alone must not move it.
+  # Whether the server changed, or Debian has a newer package for its image.
+  # Publishing `:latest` restarts whatever watches it, so neither a commit to
+  # the CLI alone nor a day with nothing to upgrade may move it.
   changes:
-    name: Read what the push changed
+    name: Decide whether to publish the server image
     runs-on: ubuntu-26.04
     outputs:
       server: ${{ steps.paths.outputs.server }}
@@ -94,6 +106,19 @@ jobs:
           changed=$(git diff --no-renames --name-only "$base" "$AFTER" -- api/ .github/workflows/release.yml "${excluded[@]}")
           if [ -n "$changed" ]; then
             echo "server=true" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            echo "server=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The published image is asked what its own upgrade step would install.
+          # Error-Mode=any because apt-get update otherwise exits 0 when it
+          # reaches no mirror, and the image would read as up to date.
+          pending=$(docker run --rm --user 0 --entrypoint sh "$IMAGE" -c \
+            'apt-get -o APT::Update::Error-Mode=any update -qq && apt-get -s upgrade --no-install-recommends')
+          if grep '^Inst' <<<"$pending"; then
+            echo "server=true" >>"$GITHUB_OUTPUT"
           else
             echo "server=false" >>"$GITHUB_OUTPUT"
           fi
@@ -127,13 +152,20 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # `:sha-<short>` is also the version the server reports, so it is
-      # resolved once and handed both to the tags and to the build.
+      # resolved once and handed both to the tags and to the build. A run that no
+      # push started rebuilds a commit whose tag names an earlier image, so it
+      # adds -r and its run number.
       - name: Resolve the version
         id: version
-        run: echo "tag=sha-${GITHUB_SHA::7}" >>"$GITHUB_OUTPUT"
+        run: |
+          tag="sha-${GITHUB_SHA::7}"
+          if [ "$GITHUB_EVENT_NAME" != push ]; then
+            tag+="-r${GITHUB_RUN_NUMBER}"
+          fi
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
 
       # Two tags a build. `:latest` is what the compose file on the host names.
-      # `:sha-<short>` never moves, so a k3s manifest can name a version rather
+      # The `:sha-` tag never moves, so a k3s manifest can name a version rather
       # than a moment, and a rollback is a manifest edit.
       - name: Resolve the tags
         id: meta
