@@ -83,7 +83,7 @@ func (a *app) videosListCommand() *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().StringVar(&filter.Playlist, "playlist", "", "Only the videos this playlist holds, by title or id")
+	a.addPlaylistFilter(cmd, &filter.Playlist, "Only the videos this playlist holds")
 	cmd.Flags().StringVar(&filter.Artist, "artist", "", "Only videos whose tracklist names an artist holding this, ignoring case and accents")
 	cmd.Flags().StringVar(&filter.Rated, "rated", "", "Only videos with a like, a dislike or a note, or unrated for those with none")
 	cmd.Flags().StringVar(&filter.Tag, "tag", "", "Only videos a rating tagged with this")
@@ -93,7 +93,6 @@ func (a *app) videosListCommand() *cobra.Command {
 	addMinutes(cmd, "max-minutes", &maxMinutes, "Only videos at most this many minutes long; a video whose length is unknown is left out")
 	cmd.Flags().StringVar(&filter.Sort, "sort", "", "The order: "+strings.Join(api.VideoSorts, ", ")+" (default "+api.VideoSorts[0]+"); newest and oldest go by upload date, and random under --limit draws at most "+strconv.Itoa(api.PageSize))
 	addLimit(cmd, &limit, 0, "How many videos to list, in the order asked for; every one when not given")
-	completeFlag(cmd, "playlist", a.completePlaylists)
 	completeFlag(cmd, "sort", cobra.FixedCompletions(api.VideoSorts, cobra.ShellCompDirectiveNoFileComp))
 	addJSON(cmd, &asJSON, "the videos")
 	return cmd

@@ -55,8 +55,7 @@ func (a *app) nextCommand() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&playlist, "playlist", "p", "", "Suggest only from one playlist, by title or id")
-	completeFlag(cmd, "playlist", a.completePlaylists)
+	a.addPlaylistFilter(cmd, &playlist, "Suggest only from one playlist")
 	addLimit(cmd, &limit, api.MaxSuggestions, "How many to suggest")
 	addJSON(cmd, &asJSON, "the suggestions")
 	return cmd

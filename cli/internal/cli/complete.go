@@ -79,6 +79,15 @@ func (a *app) completePlaylists(cmd *cobra.Command, _ []string, _ string) ([]cob
 	return playlistCandidates(playlists), cobra.ShellCompDirectiveNoFileComp
 }
 
+// addPlaylistFilter binds --playlist/-p to playlist on a command that reads
+// from one playlist, with Tab offering the playlists the server holds. what
+// says what the filter keeps, and the help goes on to say how a playlist is
+// named.
+func (a *app) addPlaylistFilter(cmd *cobra.Command, playlist *string, what string) {
+	cmd.Flags().StringVarP(playlist, "playlist", "p", "", what+", by its title, its slug from Tab, or its id")
+	completeFlag(cmd, "playlist", a.completePlaylists)
+}
+
 // playlistCandidates is each playlist as a completion: its handle, then the
 // title and how much it holds.
 func playlistCandidates(playlists []api.PlaylistSummary) []cobra.Completion {
