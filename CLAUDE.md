@@ -35,7 +35,7 @@ The CLI, on every workstation:
 | A browser | `pkg/browser` | Whatever `xdg-open` or `open` resolves to, once, during `ypl auth login` | A subprocess |
 | An editor | `cli/internal/editbuffer` | Whatever `$VISUAL` or `$EDITOR` names, holding the terminal, during `ypl playlists edit` | A subprocess, and the terminal until it exits |
 | mpv | `cli/internal/mpv` | mpv on `PATH`, holding the terminal, during `ypl play`; its IPC socket at `$XDG_STATE_HOME/ypl/mpv.sock` during `ypl play` itself and `ypl now`; and a SIGTERM from the stand-in once the server's door refuses a turn | A subprocess, the terminal until it exits, and whatever mpv itself reaches |
-| fzf | `cli/internal/cli` | fzf on `PATH`, drawing on the terminal, during `ypl rate` with no video named | A subprocess, and the terminal until a mix is picked |
+| fzf | `cli/internal/fzf` | fzf on `PATH`, drawing on the terminal, during `ypl rate` with no video named | A subprocess, and the terminal until a mix is picked |
 | yt-dlp | `cli/internal/cli` | The first yt-dlp on `PATH` that is neither this binary nor a script running `ypl ytdlp`, started by the stand-in each time mpv resolves a stream during `ypl play` | A subprocess of mpv's, whatever yt-dlp itself reaches, and this machine's standing with YouTube |
 
 mpv makes its own network requests, as yt-dlp does. What crosses to it is the watch URLs, the

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"strconv"
 	"strings"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/datapointchris/ypl/cli/internal/api"
+	"github.com/datapointchris/ypl/cli/internal/fzf"
 	"github.com/datapointchris/ypl/cli/internal/youtube"
 )
 
@@ -151,7 +151,7 @@ func namedVideo(ctx context.Context, client *api.Client, ref string) (api.Played
 // expired never stops a rating.
 func pickVideo(cmd *cobra.Command, client *api.Client) (api.HistoryEntry, error) {
 	ctx := cmd.Context()
-	fzf, err := exec.LookPath("fzf")
+	picker, err := fzf.Find()
 	if err != nil {
 		return api.HistoryEntry{}, errors.New("picking a mix needs fzf on PATH; name the video instead")
 	}
@@ -184,23 +184,19 @@ func pickVideo(cmd *cobra.Command, client *api.Client) (api.HistoryEntry, error)
 	if len(entries) > 0 && entries[0].Position != 1 {
 		header += "\nThe newest video in your history is not in the library."
 	}
-	picker := exec.CommandContext(ctx, fzf, "--delimiter=\t", "--with-nth=2..", "--no-sort", "--height=50%", "--reverse", "--header="+header)
-	picker.Stdin = strings.NewReader(lines.String())
-	picker.Stderr = cmd.ErrOrStderr()
-	chosen, err := picker.Output()
-	var exit *exec.ExitError
+	chosen, err := picker.Pick(ctx, lines.String(), header, cmd.ErrOrStderr())
 	switch {
-	case errors.As(err, &exit) && exit.ExitCode() == 130:
+	case errors.Is(err, fzf.ErrCanceled):
 		return api.HistoryEntry{}, exitCode(130)
-	case errors.As(err, &exit) && exit.ExitCode() == 1:
+	case errors.Is(err, fzf.ErrNoMatch):
 		return api.HistoryEntry{}, errors.New("no mix matched; nothing was rated")
 	case err != nil:
-		return api.HistoryEntry{}, fmt.Errorf("run fzf: %w", err)
+		return api.HistoryEntry{}, err
 	}
-	id, _, _ := strings.Cut(string(chosen), "\t")
+	id, _, _ := strings.Cut(chosen, "\t")
 	entry, ok := byID[id]
 	if !ok {
-		return api.HistoryEntry{}, fmt.Errorf("fzf answered %q, which is no video offered", strings.TrimSpace(string(chosen)))
+		return api.HistoryEntry{}, fmt.Errorf("fzf answered %q, which is no video offered", strings.TrimSpace(chosen))
 	}
 	return entry, nil
 }
