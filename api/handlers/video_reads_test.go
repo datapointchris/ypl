@@ -12,11 +12,12 @@ import (
 	"github.com/datapointchris/ypl/api/ytdlp"
 )
 
-// fakeDoor answers reads through the door with captions or transcript, or with
-// err, and records each read's class and the most audio it allowed. Without
+// fakeDoor answers reads through the door with comments, captions or
+// transcript, or with err, and records each read's class and the most audio it allowed. Without
 // captions, a read of them finds no track. Its audio is the file audio names.
 // Under slow, a read of captions runs until its context ends.
 type fakeDoor struct {
+	comments   ytdlp.Comments
 	captions   *ytdlp.Captions
 	transcript ytdlp.Transcript
 	audio      string
@@ -25,6 +26,11 @@ type fakeDoor struct {
 	slow       bool
 	classes    []ytdlp.Class
 	most       []int64
+}
+
+func (f *fakeDoor) Comments(_ context.Context, class ytdlp.Class, _ string) (ytdlp.Comments, error) {
+	f.classes = append(f.classes, class)
+	return f.comments, f.err
 }
 
 func (f *fakeDoor) Captions(ctx context.Context, class ytdlp.Class, id string) (ytdlp.Captions, error) {

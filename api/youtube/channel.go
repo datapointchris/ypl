@@ -103,7 +103,6 @@ const (
 	MethodPlaylistItemsDelete = "playlistItems.delete"
 	MethodVideosList          = "videos.list"
 	MethodChannelsList        = "channels.list"
-	MethodCommentThreadsList  = "commentThreads.list"
 )
 
 // WriteUnits is what one request of any write this package makes costs, as the
@@ -152,12 +151,8 @@ var (
 		name: MethodPlaylistItemsDelete, units: WriteUnits,
 		refusals: map[string]error{"playlistItemNotFound": ErrItemNotFound},
 	}
-	videosList         = method{name: MethodVideosList, units: 1}
-	channelsList       = method{name: MethodChannelsList, units: 1}
-	commentThreadsList = method{
-		name: MethodCommentThreadsList, units: 1,
-		refusals: map[string]error{"commentsDisabled": ErrCommentsDisabled, "videoNotFound": ErrVideoNotFound},
-	}
+	videosList   = method{name: MethodVideosList, units: 1}
+	channelsList = method{name: MethodChannelsList, units: 1}
 )
 
 // Estimate is what a call is priced at before it is sent: the method it is
@@ -194,11 +189,6 @@ func UploadsEstimate() Estimate {
 // each PageSize of them.
 func VideoDetailsEstimate(n int) Estimate {
 	return Estimate{Method: videosList.name, Units: videosList.units * int64((n+PageSize-1)/PageSize)}
-}
-
-// TopCommentsEstimate prices a read of a video's top comments.
-func TopCommentsEstimate() Estimate {
-	return Estimate{Method: commentThreadsList.name, Units: commentThreadsList.units}
 }
 
 const (

@@ -22,9 +22,10 @@ import (
 )
 
 // VideoReader reads YouTube through the server's one yt-dlp door, as
-// *ytdlp.Door does: a video's captions, transcript and audio, a person's own
-// run of yt-dlp, and a lease for a read that a desk makes itself.
+// *ytdlp.Door does: a video's comments, captions, transcript and audio, a
+// person's own run of yt-dlp, and a lease for a read that a desk makes itself.
 type VideoReader interface {
+	Comments(ctx context.Context, class ytdlp.Class, id string) (ytdlp.Comments, error)
 	Captions(ctx context.Context, class ytdlp.Class, id string) (ytdlp.Captions, error)
 	Transcript(ctx context.Context, class ytdlp.Class, id, lang string) (ytdlp.Transcript, error)
 	Audio(ctx context.Context, class ytdlp.Class, id string, maxBytes int64) (*ytdlp.Audio, error)
@@ -35,7 +36,7 @@ type VideoReader interface {
 	Pace() ytdlp.Pace
 }
 
-// videoReads is the door the caption, transcript and audio routes read
+// videoReads is the door the comment, caption, transcript and audio routes read
 // through, the host a request names when it reaches the server through its
 // public address, how long a read for such a request may take, and the most a
 // file read answers it with.
@@ -53,8 +54,8 @@ const (
 	// audio route's file and a run's streams and files alike: the largest
 	// answer the proxy passes, as Cloudflare's does by default.
 	maxPublicAnswer = 100_000_000
-	// publicReadBudget is the longest a caption, transcript or audio read
-	// takes for such a request, its wait at the door included. The proxy
+	// publicReadBudget is the longest a comment, caption, transcript or audio
+	// read takes for such a request, its wait at the door included. The proxy
 	// drops a request whose answer has not begun within its read timeout,
 	// which on Cloudflare is longer than this, so the server answers first.
 	publicReadBudget = 90 * time.Second
@@ -64,7 +65,7 @@ const (
 // once publicReadBudget has passed.
 var errPastPublicBudget = errors.New("the read ran past the time a request through the public address may take")
 
-// ReadVideosWith sets the door the caption, transcript and audio routes read
+// ReadVideosWith sets the door the comment, caption, transcript and audio routes read
 // through. publicHost is the host of the server's public address, such as
 // ypl.example.com. A request naming it gets at most maxPublicAnswer of audio,
 // and a read for it ends at publicReadBudget. Without a door those routes
@@ -92,6 +93,26 @@ func (v *videoReads) readContext(r *http.Request) (context.Context, context.Canc
 		return context.WithCancel(r.Context())
 	}
 	return context.WithTimeoutCause(r.Context(), v.budget, errPastPublicBudget)
+}
+
+// videoComments is the body of GET /api/v1/youtube/videos/{id}/comments.
+// Comments is empty and CommentsDisabled true for a video whose comments are
+// off.
+type videoComments struct {
+	VideoID          string         `json:"video_id"`
+	CommentsDisabled bool           `json:"comments_disabled"`
+	Comments         []videoComment `json:"comments"`
+}
+
+// videoComment is one top-level comment. PublishedAbout is worked out from the
+// age YouTube shows, and null where it shows none.
+type videoComment struct {
+	ID              string  `json:"id"`
+	Author          string  `json:"author"`
+	AuthorChannelID *string `json:"author_channel_id"`
+	Text            string  `json:"text"`
+	LikeCount       int64   `json:"like_count"`
+	PublishedAbout  *string `json:"published_about"`
 }
 
 // captionsAnswer is the body of GET /api/v1/youtube/videos/{id}/captions.
@@ -135,6 +156,34 @@ type transcriptAnswer struct {
 	Language string `json:"language"`
 	Kind     string `json:"kind"`
 	Text     string `json:"text"`
+}
+
+// listComments answers up to ytdlp.MostTopComments of the video's top-level
+// comments, those YouTube ranks most relevant first.
+func (h *Handlers) listComments(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.videoToRead(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := h.videos.readContext(r)
+	defer cancel()
+	read, err := h.videos.door.Comments(ctx, classOf(r), id)
+	if h.refuseVideoRead(ctx, w, r, err) {
+		return
+	}
+	answer := videoComments{VideoID: read.VideoID, CommentsDisabled: read.Disabled, Comments: make([]videoComment, len(read.Comments))}
+	for i, comment := range read.Comments {
+		shown := videoComment{ID: comment.ID, Author: comment.Author, Text: comment.Text, LikeCount: comment.LikeCount}
+		if comment.AuthorChannelID != "" {
+			shown.AuthorChannelID = &comment.AuthorChannelID
+		}
+		if !comment.PublishedAbout.IsZero() {
+			about := store.Timestamp(comment.PublishedAbout)
+			shown.PublishedAbout = &about
+		}
+		answer.Comments[i] = shown
+	}
+	wire.JSON(w, http.StatusOK, answer)
 }
 
 // showCaptions answers the video's captions: the segments of the track the

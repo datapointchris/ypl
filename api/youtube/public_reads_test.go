@@ -3,7 +3,6 @@ package youtube
 import (
 	"context"
 	"errors"
-	"net/http"
 	"slices"
 	"testing"
 )
@@ -45,47 +44,5 @@ func TestVideoDetailsCarryTheCountsAndWhetherAVideoIsLive(t *testing.T) {
 	if details.ID != "vidA" || details.ChannelID != "UCx0otherChannel00000000" || details.ViewCount != 1200 || details.LikeCount != 34 || details.CommentCount != 5 ||
 		details.LiveBroadcastContent != "none" || details.PublishedAt == "" || details.DurationSeconds == nil {
 		t.Fatalf("details %+v, want vidA's channel, counts, length, publication and live state", details)
-	}
-}
-
-// A page of comment threads in the shape the Data API reference shows reads as
-// each thread's top-level comment, and a video whose comments are off is
-// ErrCommentsDisabled.
-func TestTopCommentsReadEachThreadsTopLevelComment(t *testing.T) {
-	api := newFakeAPI(t)
-	api.answer = &fakeAnswer{status: http.StatusOK, body: `{
-		"kind": "youtube#commentThreadListResponse", "etag": "fakePageEtag",
-		"pageInfo": {"totalResults": 1, "resultsPerPage": 100},
-		"items": [{
-			"kind": "youtube#commentThread", "etag": "fakeThreadEtag", "id": "UgxWrittenThread0",
-			"snippet": {
-				"channelId": "UCx0otherChannel00000000", "videoId": "vidA",
-				"topLevelComment": {
-					"kind": "youtube#comment", "etag": "fakeCommentEtag", "id": "UgxWrittenThread0",
-					"snippet": {
-						"channelId": "UCx0otherChannel00000000", "videoId": "vidA",
-						"textDisplay": "0:00 Written - One", "textOriginal": "0:00 Written - One",
-						"authorDisplayName": "@writtenListener", "authorChannelId": {"value": "UCx0listener000000000000"},
-						"canRate": true, "viewerRating": "none", "likeCount": 7,
-						"publishedAt": "2026-01-02T03:04:05Z", "updatedAt": "2026-01-02T03:04:05Z"
-					}
-				},
-				"canReply": true, "totalReplyCount": 2, "isPublic": true
-			}
-		}]
-	}`}
-	channel := api.channel()
-	got, err := channel.TopComments(context.Background(), "vidA")
-	want := Comment{ID: "UgxWrittenThread0", Author: "@writtenListener", AuthorChannelID: "UCx0listener000000000000", Text: "0:00 Written - One", LikeCount: 7, ReplyCount: 2, PublishedAt: "2026-01-02T03:04:05Z"}
-	if err != nil || len(got) != 1 || got[0] != want {
-		t.Fatalf("TopComments = %+v, %v, want %+v", got, err, want)
-	}
-
-	api.answer = &fakeAnswer{status: http.StatusForbidden, body: `{"error": {"code": 403,
-		"message": "The video identified by the <code><a href=\"/youtube/v3/docs/commentThreads/list#videoId\">videoId</a></code> parameter has disabled comments.",
-		"errors": [{"message": "The video identified by the <code><a href=\"/youtube/v3/docs/commentThreads/list#videoId\">videoId</a></code> parameter has disabled comments.",
-			"domain": "youtube.commentThread", "reason": "commentsDisabled", "location": "videoId", "locationType": "parameter"}]}}`}
-	if _, err := channel.TopComments(context.Background(), "vidA"); !errors.Is(err, ErrCommentsDisabled) {
-		t.Fatalf("the comments of a video with comments off = %v, want ErrCommentsDisabled", err)
 	}
 }

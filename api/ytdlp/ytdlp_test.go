@@ -406,6 +406,36 @@ func TestFindFindsTheBinaryOrSaysWhichItCouldNot(t *testing.T) {
 	}
 }
 
+// yt-dlp writes null for a video whose comments are off and an empty list for
+// one that holds none, and a client tells a person which it was. A reply is no
+// top-level comment, and a comment may carry no likes, channel or date.
+func TestTheCommentsReadHoldsTopLevelCommentsAndSaysWhenTheyAreOff(t *testing.T) {
+	for name, c := range map[string]struct {
+		written  string
+		disabled bool
+		want     []Comment
+	}{
+		"comments": {
+			written: `[{"id": "UgxA", "parent": "root", "author": "@listener", "author_id": "UCx0listener", "text": "0:00 One", "like_count": 7, "timestamp": 1767323045},
+				{"id": "UgxA.1", "parent": "UgxA", "author": "@other", "text": "a reply"},
+				{"id": "UgxB", "parent": "root", "author": "@passer-by", "author_id": null, "text": "Lovely", "like_count": null, "timestamp": null}]`,
+			want: []Comment{
+				{ID: "UgxA", Author: "@listener", AuthorChannelID: "UCx0listener", Text: "0:00 One", LikeCount: 7, PublishedAbout: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)},
+				{ID: "UgxB", Author: "@passer-by", Text: "Lovely"},
+			},
+		},
+		"comments turned off": {written: `null`, disabled: true},
+		"no comments yet":     {written: `[]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			read, err := decodeComments(fmt.Appendf(nil, `{"id": "Wr1tt3nVid0", "comments": %s}`, c.written))
+			if err != nil || read.Disabled != c.disabled || !slices.Equal(read.Comments, c.want) {
+				t.Fatalf("read %+v, %v, want disabled %t and %+v", read, err, c.disabled, c.want)
+			}
+		})
+	}
+}
+
 // Every other test runs this binary as yt-dlp, so each asserts the arguments a
 // read passes against this package's own copy of them, and an option yt-dlp no
 // longer has passes all of them. This hands each read's list to the real binary
@@ -427,7 +457,7 @@ func TestTheRealYtdlpTakesEveryArgumentAReadPasses(t *testing.T) {
 		t.Fatal(err)
 	}
 	reads := map[string][]string{
-		"enrichment": arguments(DefaultPace.Sleeps, "-kbYeaEP-ME"),
+		"enrichment": arguments(DefaultPace.Sleeps, "-kbYeaEP-ME", MaxComments),
 		"captions":   infoArguments(DefaultPace.Sleeps, "-kbYeaEP-ME"),
 		"audio":      audioArguments(DefaultPace.Sleeps, dir, "-kbYeaEP-ME", 1000),
 		"history":    historyArguments(DefaultPace.Sleeps, filepath.Join(dir, "cookies.txt"), 5),

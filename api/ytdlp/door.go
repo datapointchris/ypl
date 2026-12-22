@@ -17,7 +17,8 @@ type Class int
 const (
 	// Person is a read a person asked for and waits on.
 	Person Class = iota
-	// Service is a read another program asked for: a video's captions or audio.
+	// Service is a read another program asked for: a video's comments, captions
+	// or audio.
 	Service
 	// Enrichment is the server reading its own library for tracklists, which
 	// keeps its own slower pace on top of the door's.

@@ -143,7 +143,7 @@ func (d *Door) Video(ctx context.Context, id string) (Video, error) {
 		return Video{}, fmt.Errorf("read video %q: not a YouTube video id", id)
 	}
 	video, err := through(ctx, d, readTerms{class: Enrichment, subject: id, limit: videoLimit}, func(ctx context.Context) (Video, error) {
-		output, err := d.binary.run(ctx, "", arguments(d.binary.sleeps, id), refusal)
+		output, err := d.binary.run(ctx, "", arguments(d.binary.sleeps, id, MaxComments), refusal)
 		if err != nil {
 			return Video{}, err
 		}
@@ -164,13 +164,14 @@ func watchURL(id string) string {
 	return "https://www.youtube.com/watch?v=" + id
 }
 
-// arguments is what a read of the video id for enrichment passes yt-dlp.
-func arguments(sleeps Sleeps, id string) []string {
+// arguments is what a read of the video id's details and up to comments of its
+// top comments passes yt-dlp.
+func arguments(sleeps Sleeps, id string, comments int) []string {
 	return append(paced(sleeps),
 		"--skip-download",
 		"--no-playlist",
 		"--write-comments",
-		"--extractor-args", fmt.Sprintf("youtube:max_comments=%d,%d,0,0;comment_sort=top", MaxComments, MaxComments),
+		"--extractor-args", fmt.Sprintf("youtube:max_comments=%d,%d,0,0;comment_sort=top", comments, comments),
 		"--dump-json",
 		"--",
 		watchURL(id),

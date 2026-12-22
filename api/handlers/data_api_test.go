@@ -28,7 +28,6 @@ type fakeDataAPI struct {
 	deleted         []youtube.ItemID
 	hold            chan struct{}
 	refused         error
-	comments        []youtube.Comment
 }
 
 func (f *fakeDataAPI) spend(units int64) {
@@ -69,14 +68,6 @@ func (f *fakeDataAPI) VideoDetails(_ context.Context, ids []youtube.VideoID) ([]
 	return details, nil
 }
 
-func (f *fakeDataAPI) TopComments(context.Context, youtube.VideoID) ([]youtube.Comment, error) {
-	f.spend(1)
-	if f.comments == nil {
-		return nil, youtube.ErrCommentsDisabled
-	}
-	return f.comments, nil
-}
-
 func (f *fakeDataAPI) Requests() int64 { return f.requests.Load() }
 func (f *fakeDataAPI) Units() int64    { return f.units.Load() }
 
@@ -103,8 +94,8 @@ func TestADataAPICallIsChargedToItsCallerAndStatusSplitsTheDay(t *testing.T) {
 	if rec := f.doAs(ingestion, http.MethodGet, "/api/v1/youtube/videos?ids=a,b", ""); rec.Code != http.StatusOK {
 		t.Fatalf("the read of two videos answered %d: %s", rec.Code, rec.Body)
 	}
-	if rec := f.doAs(ingestion, http.MethodGet, "/api/v1/youtube/videos/a/comments", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"comments_disabled":true`) {
-		t.Fatalf("the read of a video with comments off answered %d: %s", rec.Code, rec.Body)
+	if rec := f.doAs(ingestion, http.MethodGet, "/api/v1/youtube/channels/@listener/uploads", ""); rec.Code != http.StatusOK {
+		t.Fatalf("the read of a channel's uploads answered %d: %s", rec.Code, rec.Body)
 	}
 
 	var shown struct {

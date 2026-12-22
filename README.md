@@ -355,7 +355,7 @@ not reach.
 The server in `api/` keeps the channel's playlists mirrored through the Data API, signed in as the
 channel with an OAuth refresh token. It reads each mix's tracklist with yt-dlp, signed in as nobody,
 because the Data API reports no chapters. yt-dlp reads a video's chapters, description and top
-comments together. A video's captions and
+comments together. A video's comments, captions and
 audio come through the same yt-dlp, one read at a time, for a person or a service that asks. It answers the HTTP API
 the client speaks. The client holds no database and reads nothing from YouTube, so every answer on
 every machine is the server's.

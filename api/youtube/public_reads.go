@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-
-	ytapi "google.golang.org/api/youtube/v3"
 )
 
 // ItemsPage is one page of at most max items of the playlist id, any channel's,
@@ -105,59 +103,4 @@ func (c *Channel) VideoDetails(ctx context.Context, ids []VideoID) ([]VideoDetai
 		}
 	}
 	return details, nil
-}
-
-// Comment is one top-level comment on a video, in plain text.
-type Comment struct {
-	ID              string
-	Author          string
-	AuthorChannelID string
-	Text            string
-	LikeCount       int64
-	ReplyCount      int64
-	PublishedAt     string
-}
-
-// MaxComments is the most top-level comments one read of a video's comments
-// returns, which is the most one request to commentThreads.list returns.
-const MaxComments = 100
-
-// TopComments is up to MaxComments of the video's top-level comments, those
-// YouTube ranks most relevant first, read in one request. YouTube answers
-// ErrCommentsDisabled for a video whose comments are off, and ErrVideoNotFound
-// for one it has no record of.
-func (c *Channel) TopComments(ctx context.Context, video VideoID) ([]Comment, error) {
-	call := c.service.CommentThreads.List([]string{"snippet"}).VideoId(string(video)).Order("relevance").TextFormat("plainText").MaxResults(MaxComments)
-	response, err := send(ctx, c, commentThreadsList, call.Context(ctx).Do)
-	if err != nil {
-		return nil, fmt.Errorf("read the comments of video %s: %w", video, err)
-	}
-	comments := []Comment{}
-	for _, thread := range response.Items {
-		comment, err := commentFrom(thread)
-		if err != nil {
-			return nil, err
-		}
-		comments = append(comments, comment)
-	}
-	return comments, nil
-}
-
-func commentFrom(thread *ytapi.CommentThread) (Comment, error) {
-	if thread.Snippet == nil || thread.Snippet.TopLevelComment == nil || thread.Snippet.TopLevelComment.Snippet == nil {
-		return Comment{}, fmt.Errorf("%w: comment thread %s lacks its top-level comment", ErrUnexpectedResponse, thread.Id)
-	}
-	top := thread.Snippet.TopLevelComment
-	comment := Comment{
-		ID:          top.Id,
-		Author:      top.Snippet.AuthorDisplayName,
-		Text:        top.Snippet.TextDisplay,
-		LikeCount:   top.Snippet.LikeCount,
-		ReplyCount:  thread.Snippet.TotalReplyCount,
-		PublishedAt: top.Snippet.PublishedAt,
-	}
-	if top.Snippet.AuthorChannelId != nil {
-		comment.AuthorChannelID = top.Snippet.AuthorChannelId.Value
-	}
-	return comment, nil
 }

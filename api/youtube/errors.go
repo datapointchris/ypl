@@ -67,7 +67,3 @@ var ErrManualSortRequired = errors.New("the playlist is not sorted manually, so 
 // ErrChannelNotFound is a read of a channel by id or handle that YouTube
 // answered with no channel.
 var ErrChannelNotFound = errors.New("YouTube has no channel with that id or handle")
-
-// ErrCommentsDisabled is YouTube refusing a read of the comments of a video
-// whose owner turned them off.
-var ErrCommentsDisabled = errors.New("the video's comments are turned off")

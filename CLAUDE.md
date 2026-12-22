@@ -15,7 +15,7 @@ The server, on the machine it is deployed to:
 | Door | Package | Reaches | Costs |
 | --- | --- | --- | --- |
 | The Data API | `api/youtube` | YouTube, over HTTPS, signed in as the channel with an OAuth refresh token: for the sync, live to create, rename or delete a playlist, live for an order edit that adds a video the store has never seen, and live for each `/api/v1/youtube/` route that calls it | Quota units, 10,000 a day. A `/api/v1/youtube/` route's call is charged to the client that made it, and the sync and the playlist writes to the server itself, as `ypl` |
-| yt-dlp | `api/ytdlp` | YouTube, over HTTPS, through a subprocess, one at a time through the door: signed in as nobody for a video's tracklist, captions, transcript or audio and for a person's own command line, and with the stored cookie jar for the watch history. yt-dlp starts deno, ffmpeg and ffprobe, and ffmpeg reads a stream itself for a person's `--download-sections` | Nothing, the address's standing with YouTube, and the account's for history reads |
+| yt-dlp | `api/ytdlp` | YouTube, over HTTPS, through a subprocess, one at a time through the door: signed in as nobody for a video's tracklist, comments, captions, transcript or audio and for a person's own command line, and with the stored cookie jar for the watch history. yt-dlp starts deno, ffmpeg and ffprobe, and ffmpeg reads a stream itself for a person's `--download-sections` | Nothing, the address's standing with YouTube, and the account's for history reads |
 | The identity provider | `goapiauth` | The issuer `OIDC_ISSUER` names, for its discovery document, and the address that document gives for the keys that sign access tokens. The keys are read again as they age, and when a token matches none of them | Nothing |
 | The trace exporter | `api/tracing` | The OTLP/HTTP endpoint `OTEL_EXPORTER_OTLP_ENDPOINT` names, only where it is set | Nothing |
 
@@ -89,8 +89,8 @@ its own client's secret instead, in its environment, and a token that lives only
 
 A mix's tracklist is in the video's chapters, its description or a top comment. The Data API reports
 no chapters, under any part or field combination. It gives comments only through a call of their
-own, `commentThreads.list`, where yt-dlp reads all three at once. So reading tracklists means driving
-yt-dlp. Nothing safer gives the chapters: there is no API to ask for them, and parsing the watch page
+own, `commentThreads.list`, where yt-dlp reads all three at once. That call also needs a scope that
+the server's sign-in cannot be granted. So reading tracklists means driving yt-dlp. Nothing safer gives the chapters: there is no API to ask for them, and parsing the watch page
 directly would be the same scraping with none of yt-dlp's maintenance behind it.
 
 It is a third-party binary the server executes, and it makes its own network requests. A read is
@@ -225,7 +225,7 @@ own suite. The ones named here are written for such a client alone, and no test 
 them. `comments.json` is the comments route's answer. `video_details_limit.json` holds the most ids
 that one read of video details names. `youtube_id_pattern.json` holds the shape of a channel or
 playlist item id in a path. `video_read_budgets.json` holds the longest that the door holds a read
-for its turn, and that the captions and audio routes hold a request before their answer begins.
-`ytdlp.LongestCaptionsRead` and `ytdlp.LongestAudioRead` set those two, so a client whose own
-timeout is shorter abandons reads the server goes on making. `captions.json` is the captions
+for its turn, and that the comments, captions and audio routes hold a request before their answer
+begins. `ytdlp.LongestCommentsRead`, `ytdlp.LongestCaptionsRead` and `ytdlp.LongestAudioRead` set
+those three, so a client whose own timeout is shorter abandons reads the server goes on making. `captions.json` is the captions
 route's answer to a read with every field filled.

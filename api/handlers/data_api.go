@@ -27,7 +27,6 @@ type DataAPI interface {
 	DeleteItem(ctx context.Context, id youtube.ItemID) error
 	Uploads(ctx context.Context, channel, token string, max int64) ([]youtube.Item, string, error)
 	VideoDetails(ctx context.Context, ids []youtube.VideoID) ([]youtube.VideoDetails, error)
-	TopComments(ctx context.Context, video youtube.VideoID) ([]youtube.Comment, error)
 	Requests() int64
 	Units() int64
 }
@@ -228,25 +227,6 @@ type liveVideo struct {
 	CommentCount         uint64 `json:"comment_count"`
 }
 
-// videoComments is the body of GET /api/v1/youtube/videos/{id}/comments.
-// Comments is empty and CommentsDisabled true for a video whose comments are
-// off.
-type videoComments struct {
-	VideoID          string         `json:"video_id"`
-	CommentsDisabled bool           `json:"comments_disabled"`
-	Comments         []videoComment `json:"comments"`
-}
-
-type videoComment struct {
-	ID              string  `json:"id"`
-	Author          string  `json:"author"`
-	AuthorChannelID *string `json:"author_channel_id"`
-	Text            string  `json:"text"`
-	LikeCount       int64   `json:"like_count"`
-	ReplyCount      int64   `json:"reply_count"`
-	PublishedAt     string  `json:"published_at"`
-}
-
 // youtubeID is the shape of an id YouTube gives a playlist, an item or a
 // channel, or a channel's handle.
 var youtubeID = regexp.MustCompile(`^@?[A-Za-z0-9_.-]+$`)
@@ -413,37 +393,6 @@ func (h *Handlers) listLiveVideos(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	wire.JSON(w, http.StatusOK, shown)
-}
-
-// listComments answers up to 100 of the video's top-level comments, those
-// YouTube ranks most relevant first.
-func (h *Handlers) listComments(w http.ResponseWriter, r *http.Request) {
-	if h.dataAPIUnavailable(w, r) {
-		return
-	}
-	id := r.PathValue("id")
-	if !videoID.MatchString(id) {
-		wire.RefuseVideos(w, http.StatusUnprocessableEntity, wire.CodeInvalidVideoID, []string{id}, "%q is not a YouTube video id", id)
-		return
-	}
-	comments, err := callDataAPI(h, r, youtube.TopCommentsEstimate(), func(ctx context.Context, api DataAPI) ([]youtube.Comment, error) {
-		return api.TopComments(ctx, youtube.VideoID(id))
-	})
-	answer := videoComments{VideoID: id, Comments: []videoComment{}}
-	if errors.Is(err, youtube.ErrCommentsDisabled) {
-		answer.CommentsDisabled, err = true, nil
-	}
-	if h.refuseDataAPI(w, r, err, "video "+id) {
-		return
-	}
-	for _, comment := range comments {
-		shown := videoComment{ID: comment.ID, Author: comment.Author, Text: comment.Text, LikeCount: comment.LikeCount, ReplyCount: comment.ReplyCount, PublishedAt: comment.PublishedAt}
-		if comment.AuthorChannelID != "" {
-			shown.AuthorChannelID = &comment.AuthorChannelID
-		}
-		answer.Comments = append(answer.Comments, shown)
-	}
-	wire.JSON(w, http.StatusOK, answer)
 }
 
 // livePlaylistID is the YouTube id of the path's playlist. Where the path

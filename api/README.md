@@ -106,7 +106,7 @@ and `-x` fails.
 Every `yt-dlp` read the server makes passes through one door in `api/ytdlp`, which runs one process
 at a time. The next read starts at least `YPL_YTDLP_GAP` after the last one ended, 8 seconds when unset,
 plus up to `YPL_YTDLP_JITTER` more at random, also 8 seconds when unset. A person's read goes first,
-then a service's read of captions or audio, then enrichment's. Reads of one kind go in the order they
+then a service's read of comments, captions or audio, then enrichment's. Reads of one kind go in the order they
 arrived. A person's or a service's read that waits 2 minutes for its turn answers 503
 `youtube_reads_busy`, with a `Retry-After`.
 
@@ -224,7 +224,7 @@ service token sent to it is refused with 403 and `outside_service_scope`.
 | `DELETE /api/v1/youtube/playlists/{id}/items/{item}` | Nothing, once YouTube has deleted the item |
 | `GET /api/v1/youtube/channels/{id}/uploads` | A page of up to 50 of a channel's uploads, newest first, and the `next_page_token` that `page_token` takes for the next; `{id}` is a channel id or an `@handle` |
 | `GET /api/v1/youtube/videos` | Each video `ids` names, up to 500, with its details, counts and `live_broadcast_content` |
-| `GET /api/v1/youtube/videos/{id}/comments` | A video's top 100 comments by relevance, and whether its comments are off |
+| `GET /api/v1/youtube/videos/{id}/comments` | A video's top 100 comments by relevance, without their replies, and whether its comments are off |
 | `GET /api/v1/youtube/videos/{id}/captions` | A video's details, chapters, and the segments of the caption track the read picks |
 | `GET /api/v1/youtube/videos/{id}/transcript` | The segments of the track in `lang`, `en` when absent, as one line of text |
 | `GET /api/v1/youtube/videos/{id}/audio` | The video's best audio as a file |
@@ -319,8 +319,18 @@ later than the last ok read is the jar to export again. With no session, the his
 While the door's pause holds, the history answers 503 `youtube_reads_paused` without reading,
 because a read sent into a refusal can turn it into a block on the account.
 
-A video's captions, transcript and audio are read through the same door, signed out, for a person
-or for a service with the scope. The captions route picks one track. That is the manual track in
+A video's comments, captions, transcript and audio are read through the same door, signed out, for a
+person or for a service with the scope.
+
+The comments route answers up to `ytdlp.MostTopComments` top-level comments. It answers no count of
+their replies, since `yt-dlp` learns that only by fetching them, at a request or more for each
+comment. YouTube shows a comment's age, such as "2 months ago", rather than its date. So
+`published_about` is worked out from that age, and is null where YouTube shows none. A video whose
+comments are turned off answers 200 with `comments_disabled` true and no comments. The Data API
+reads comments too, but only for a sign-in with the `youtube.force-ssl` scope, and Google's sign-in
+for devices, which the server's token comes from, cannot grant that one.
+
+The captions route picks one track. That is the manual track in
 the video's language, else the manual English one, else the automatic track YouTube recognized from
 the audio, filed as `<language>-orig`, else the automatic track in the video's language, else the
 automatic English one. When YouTube dubs a video, it files a recognized track for each dubbed
@@ -328,7 +338,8 @@ language. So the recognized track in the video's language wins, then a lone one,
 its title, description and length. A video with no such track answers 200 with `track` null and no
 segments.
 
-Neither route reads a track that YouTube makes by machine translation, whose URL carries `tlang`.
+Neither the captions nor the transcript route reads a track that YouTube makes by machine
+translation, whose URL carries `tlang`.
 YouTube answers most reads of one with HTTP 429 however far apart they are, as
 [yt-dlp issue 13831](https://github.com/yt-dlp/yt-dlp/issues/13831) reports, and one 429 pauses
 every read. On a dubbed video, `en` can be such a translation while `en-orig` is not. A run of
@@ -397,8 +408,8 @@ the read was made elsewhere, with options the server never saw. `ypl play` takes
 resolves each stream, and tells the door how each failed resolve ended.
 
 A proxy in front of a public address drops a request whose answer has not begun within its read
-timeout. So a caption, transcript or audio read for a request through `PUBLIC_URL`'s host takes at
-most 90 seconds, its wait at the door included. Past that it answers 503 `youtube_reads_busy` with
+timeout. So a comment, caption, transcript or audio read for a request through `PUBLIC_URL`'s host
+takes at most 90 seconds, its wait at the door included. Past that it answers 503 `youtube_reads_busy` with
 a `Retry-After`, and audio that takes longer to fetch is read through the server's own address.
 
 The routes under `/api/v1/youtube/` that are not the history, the session or a video read call the
@@ -422,13 +433,11 @@ What YouTube has no record of answers by route:
 
 - Reading a playlist's items or appending to it answers 404 `not_found` for an unknown playlist, and
   an append answers the same for an unknown video.
-- A channel's uploads answer 404 `not_found` for an unknown channel, and a video's comments for an
-  unknown video.
+- A channel's uploads answer 404 `not_found` for an unknown channel.
 - A read of video details answers 200 and leaves out each id that YouTube returns no video for.
 - Deleting an item that is already gone answers 204.
 
-A video whose comments are turned off answers 200 with `comments_disabled` true and no comments. Any
-other refusal is of what the call asked, and answers 422 `youtube_refused`.
+Any other refusal is of what the call asked, and answers 422 `youtube_refused`.
 
 Creating, renaming and deleting a playlist write to YouTube in the request, one request at a time.
 The server records each write before sending it and settles it with YouTube's answer, and the store
@@ -464,7 +473,7 @@ such video in `video_ids`, as 422 `invalid_video_id` names each malformed id.
 
 On SIGTERM the server begins no new playlist write, no Data API call and no read through `yt-dlp`,
 answering 503 `shutting_down`. It turns away every read still waiting at the door, and stops a
-caption, transcript or audio read under way, which answers 503 `shutting_down` as well. It gives
+comment, caption, transcript or audio read under way, which answers 503 `shutting_down` as well. It gives
 requests in flight up to 75 seconds to finish. A history read begun before the signal runs on,
 because cutting it short loses the cookies YouTube rotated during it. A container's stop timeout has
 to be longer.

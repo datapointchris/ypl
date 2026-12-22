@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/datapointchris/ypl/api/tracklist"
-	"github.com/datapointchris/ypl/api/youtube"
 	"github.com/datapointchris/ypl/api/ytdlp"
 )
 
@@ -53,9 +52,14 @@ func TestTheWireDocumentsAreWhatTheServerAnswers(t *testing.T) {
 		t.Fatalf("setting the session answered %d: %s", set.Code, set.Body)
 	}
 	// A captions read with every field filled, so a client's decode of the
-	// captions document meets each one.
+	// captions document meets each one. Its comments hold one with a channel
+	// and a date and one with neither, so both shapes of each cross the seam.
 	duration := int64(3600)
 	f.h.ReadVideosWith(&fakeDoor{
+		comments: ytdlp.Comments{VideoID: "a", Comments: []ytdlp.Comment{
+			{ID: "Ugw1", Author: "@listener", AuthorChannelID: "UClistener", Text: "the second hour is the one", LikeCount: 12, PublishedAbout: time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)},
+			{ID: "Ugw2", Author: "@passer-by", Text: "track id at 41:10?", LikeCount: 3},
+		}},
 		captions: &ytdlp.Captions{
 			VideoID: "a", Title: "A night of deep house", Description: "Recorded live.\n0:00 Opening\n30:00 Peak",
 			DurationSeconds: &duration, Language: "en", Track: &ytdlp.Track{Language: "en", Kind: ytdlp.Manual},
@@ -94,6 +98,7 @@ func TestTheWireDocumentsAreWhatTheServerAnswers(t *testing.T) {
 		{name: "tags", target: "/api/v1/tags"},
 		{name: "history", target: "/api/v1/youtube/history"},
 		{name: "transcript", target: "/api/v1/youtube/videos/a/transcript?lang=en"},
+		{name: "comments", target: "/api/v1/youtube/videos/a/comments"},
 		{name: "captions", target: "/api/v1/youtube/videos/a/captions"},
 		{name: "version", target: "/api/v1/version"},
 	} {
@@ -107,20 +112,6 @@ func TestTheWireDocumentsAreWhatTheServerAnswers(t *testing.T) {
 		}
 		pinned(t, doc.name, doc.target, body)
 	}
-
-	// A video's top comments, one by a commenter with a channel and one by a
-	// commenter without, so both shapes of author_channel_id cross the seam.
-	// It is pinned after the loop because a Data API makes the status
-	// document list its quota.
-	f.h.CallDataAPIWith(&fakeDataAPI{comments: []youtube.Comment{
-		{ID: "Ugw1", Author: "a listener", AuthorChannelID: "UClistener", Text: "the second hour is the one", LikeCount: 12, ReplyCount: 2, PublishedAt: "2026-11-20T08:00:00Z"},
-		{ID: "Ugw2", Author: "a passer-by", Text: "track id at 41:10?", LikeCount: 3, PublishedAt: "2026-11-21T09:30:00Z"},
-	}})
-	commented := f.get("/api/v1/youtube/videos/a/comments")
-	if commented.Code != http.StatusOK {
-		t.Fatalf("the comments answered %d: %s", commented.Code, commented.Body)
-	}
-	pinned(t, "comments", "/api/v1/youtube/videos/a/comments", commented.Body.Bytes())
 
 	// A lease of the door, which `ypl play` takes before each stream.
 	leased := f.do(http.MethodPost, "/api/v1/ytdlp/leases", "")
@@ -187,16 +178,17 @@ func TestTheWireDocumentsAreWhatTheServerAnswers(t *testing.T) {
 	pinned(t, "youtube_id_pattern", "youtubeID", body)
 
 	// The longest that the door holds a person's or a service's read for its
-	// turn, and that the captions and audio routes hold a request before their
-	// answer begins, in whole seconds. A client that gives up sooner abandons a
-	// read that the server goes on making. A request through the public address
-	// ends sooner, at publicReadBudget.
+	// turn, and that the comments, captions and audio routes hold a request
+	// before their answer begins, in whole seconds. A client that gives up
+	// sooner abandons a read that the server goes on making. A request through
+	// the public address ends sooner, at publicReadBudget.
 	seconds := func(d time.Duration) int64 { return int64(math.Ceil(d.Seconds())) }
 	body, err = json.Marshal(struct {
 		DoorWaitSeconds     int64 `json:"door_wait_seconds"`
+		CommentsReadSeconds int64 `json:"comments_read_seconds"`
 		CaptionsReadSeconds int64 `json:"captions_read_seconds"`
 		AudioReadSeconds    int64 `json:"audio_read_seconds"`
-	}{seconds(ytdlp.MostWait), seconds(ytdlp.LongestCaptionsRead), seconds(ytdlp.LongestAudioRead)})
+	}{seconds(ytdlp.MostWait), seconds(ytdlp.LongestCommentsRead), seconds(ytdlp.LongestCaptionsRead), seconds(ytdlp.LongestAudioRead)})
 	if err != nil {
 		t.Fatalf("encode the video read budgets: %v", err)
 	}
