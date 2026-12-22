@@ -370,9 +370,15 @@ made on YouTube with one made here, and every route.
   alone and only with the values it lacks.
 - The OS keychain, under the service `ypl-cli`, one entry per client id. A host with no keychain
   gets a mode-600 file in the state directory instead.
-- `$XDG_STATE_HOME/ypl/`, or `~/.local/state/ypl/`: the lock a token refresh holds, and `mpv.sock`
-  while `ypl play` runs.
-- A temporary file named `ypl-edit-*.ypl`, only when an edit is refused.
+- `$XDG_STATE_HOME/ypl/`, or `~/.local/state/ypl/`:
+  - the lock a token refresh holds
+  - `autoupdate-<machine>.json`, the last check for a newer release
+  - `mpv-yt-dlp`, a link to ypl itself that `ypl play` makes for mpv to run, and that stays
+  - `mpv.sock`, `mpv-lease` and `mpv-stopped`, which belong to one `ypl play`
+- The current directory, for the files `ypl ytdlp` saves.
+- The temporary directory: the buffer `ypl playlists edit` opens, removed when the editor closes, and
+  a file named `ypl-edit-*.ypl` that stays when an edit is refused.
+- Its own binary, which `ypl update` replaces.
 
 ## License
 
