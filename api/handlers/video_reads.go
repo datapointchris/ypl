@@ -295,7 +295,7 @@ func (h *Handlers) refuseVideoRead(ctx context.Context, w http.ResponseWriter, r
 	case errors.Is(err, ytdlp.ErrNotStarted):
 		wire.RefuseVideos(w, http.StatusConflict, wire.CodeVideoNotStarted, []string{r.PathValue("id")}, "the video is a premiere or a live stream that has not begun")
 	case errors.Is(err, ytdlp.ErrNoCaptions):
-		wire.Refuse(w, http.StatusNotFound, wire.CodeNoCaptions, "the video has no caption track in that language")
+		wire.Refuse(w, http.StatusNotFound, wire.CodeNoCaptions, "the video has no caption track in that language, not counting machine translations")
 	case errors.Is(err, ytdlp.ErrTooLarge):
 		wire.Refuse(w, http.StatusUnprocessableEntity, wire.CodeAnswerTooLarge,
 			"the video's audio is larger than %d bytes, the most this server sends through its public address; ask its own address instead", h.videos.maxPublic)

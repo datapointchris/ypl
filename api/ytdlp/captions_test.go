@@ -116,17 +116,18 @@ func TestCaptionsAnswerTheManualTrackOverTheAutomaticOne(t *testing.T) {
 }
 
 // The transcript is every segment of the track on one line, one space apart,
-// and falls back to the automatic track where there is no manual one. A
-// language the video has no track in is ErrNoCaptions.
+// and falls back to the recognized track where there is no manual one, over
+// the en that YouTube serves as a translation. A language the video has only as
+// a translation is ErrNoCaptions.
 func TestATranscriptIsEverySegmentOnOneLine(t *testing.T) {
 	const line = "so the door opens once every eight seconds [Music] "
 	d := reader(t, "captions")
 	got, err := d.Transcript(context.Background(), Person, "Wr1tt3nVid1", "en")
-	if err != nil || got.Text != line || got.Track != (Track{Language: "en", Kind: Automatic}) {
-		t.Fatalf("Transcript = %+v, %v, want %q from the automatic en track", got, err, line)
+	if err != nil || got.Text != line || got.Track != (Track{Language: "en-orig", Kind: Automatic}) {
+		t.Fatalf("Transcript = %+v, %v, want %q from the recognized en-orig track", got, err, line)
 	}
-	if _, err := d.Transcript(context.Background(), Person, "Wr1tt3nVid1", "de"); !errors.Is(err, ErrNoCaptions) {
-		t.Fatalf("a transcript in a language with no track = %v, want ErrNoCaptions", err)
+	if _, err := d.Transcript(context.Background(), Person, "Wr1tt3nVid0", "fr"); !errors.Is(err, ErrNoCaptions) {
+		t.Fatalf("a transcript in a language served only as a translation = %v, want ErrNoCaptions", err)
 	}
 }
 
@@ -140,7 +141,7 @@ func TestATranscriptInEnglishReadsAManualTrackFiledUnderARegion(t *testing.T) {
 	}
 }
 
-func TestATrackIsPickedManualThenEnglishThenRecognizedThenTranslated(t *testing.T) {
+func TestATrackIsPickedManualThenEnglishThenRecognized(t *testing.T) {
 	cases := []struct {
 		name              string
 		video             string

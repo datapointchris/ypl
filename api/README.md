@@ -325,6 +325,12 @@ language. So the recognized track in the video's language wins, then a lone one,
 its title, description and length. A video with no such track answers 200 with `track` null and no
 segments.
 
+Neither route reads a track that YouTube makes by machine translation, whose URL carries `tlang`.
+YouTube answers most reads of one with HTTP 429 however far apart they are, as
+[yt-dlp issue 13831](https://github.com/yt-dlp/yt-dlp/issues/13831) reports, and one 429 pauses
+every read. On a dubbed video, `en` can be such a translation while `en-orig` is not. A run of
+`ypl ytdlp` is not checked for this, so one that wants captions names `en-orig`.
+
 The transcript route reads the track in `lang`, `en` when absent, and answers its segments as one
 line. It takes a manual track in `lang`, else an automatic one, else the automatic track YouTube
 recognized from audio in that language. Within each kind, `lang` itself goes first, then its base

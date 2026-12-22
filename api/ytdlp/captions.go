@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,7 +37,7 @@ type TrackKind string
 const (
 	// Manual is a track written or uploaded by a person.
 	Manual TrackKind = "manual"
-	// Automatic is YouTube's speech recognition, or its translation of it.
+	// Automatic is YouTube's speech recognition.
 	Automatic TrackKind = "automatic"
 )
 
@@ -81,7 +82,8 @@ type Transcript struct {
 // Captions reads the video id's captions for class: its details, its chapters,
 // and the segments of the one track it picks. That is the manual track in the
 // video's language, else the manual English track, else the automatic track in
-// the video's original language, else the automatic English one.
+// the video's original language, else the automatic English one. It never picks
+// a translation, as json3 says.
 func (d *Door) Captions(ctx context.Context, class Class, id string) (Captions, error) {
 	if !videoID.MatchString(id) {
 		return Captions{}, fmt.Errorf("read the captions of %q: not a YouTube video id", id)
@@ -102,7 +104,7 @@ func (d *Door) Captions(ctx context.Context, class Class, id string) (Captions, 
 // YouTube recognized from audio in lang. Within a kind, lang itself goes
 // first, then its base language, then the base filed under a region, so en
 // takes en-GB where no en is filed. The error wraps ErrNoCaptions where the
-// video has none of those.
+// video has none of those, or has lang only as a translation.
 func (d *Door) Transcript(ctx context.Context, class Class, id, lang string) (Transcript, error) {
 	if !videoID.MatchString(id) {
 		return Transcript{}, fmt.Errorf("read the transcript of %q: not a YouTube video id", id)
@@ -265,21 +267,37 @@ func (c captionInfo) language() string {
 }
 
 // trackFormats is each caption language and the formats it is served in.
-type trackFormats map[string][]struct {
+type trackFormats map[string][]trackFormat
+
+// trackFormat is one file a caption track is served as.
+type trackFormat struct {
 	Ext string `json:"ext"`
+	URL string `json:"url"`
 }
 
-// json3 is every language served as json3, sorted. A live stream's chat replay
-// is filed among the manual tracks, and is no caption.
+// translated is whether YouTube makes the file by machine translation, which
+// the URL's tlang asks for.
+func (t trackFormat) translated() bool {
+	address, err := url.Parse(t.URL)
+	return err == nil && address.Query().Has("tlang")
+}
+
+// json3 is every language served as json3 with no translation, sorted. YouTube
+// answers most reads of a translation with HTTP 429, however far apart they
+// are, and the door takes a 429 as a refusal of the address. A dubbed video
+// files en once for each dub, most of them translations. yt-dlp fetches the
+// last file of a language, so that one decides. A live stream's chat replay is
+// filed among the manual tracks, and is no caption.
 func (f trackFormats) json3() []string {
 	var languages []string
 	for lang, formats := range f {
-		if lang == "live_chat" || !slices.ContainsFunc(formats, func(format struct {
-			Ext string `json:"ext"`
-		},
-		) bool {
-			return format.Ext == "json3"
-		}) {
+		var fetched *trackFormat
+		for i := range formats {
+			if formats[i].Ext == "json3" {
+				fetched = &formats[i]
+			}
+		}
+		if lang == "live_chat" || fetched == nil || fetched.translated() {
 			continue
 		}
 		languages = append(languages, lang)
@@ -291,8 +309,7 @@ func (f trackFormats) json3() []string {
 // pickTrack is the track a read of captions answers with, from the video's
 // language and the languages of its manual and automatic tracks, and false
 // where none of the four it looks for is there. YouTube files the automatic
-// track it recognized from the audio as <language>-orig, and the rest of the
-// automatic tracks as translations of it.
+// track it recognized from the audio as <language>-orig.
 func pickTrack(videoLanguage string, manual, automatic []string) (Track, bool) {
 	base, _, _ := strings.Cut(videoLanguage, "-")
 	if lang, ok := matching(manual, videoLanguage, base); ok {
