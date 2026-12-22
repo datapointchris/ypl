@@ -16,6 +16,7 @@ The server, on the machine it is deployed to:
 | --- | --- | --- | --- |
 | The Data API | `api/youtube` | YouTube, over HTTPS, signed in as the channel with an OAuth refresh token: for the sync, and live for each `/api/v1/youtube/` route that calls it | Quota units, 10,000 a day, each route's call charged to the client that made it |
 | yt-dlp | `api/ytdlp` | YouTube, over HTTPS, through a subprocess, one at a time through the door: signed in as nobody for a video's tracklist, captions, transcript or audio and for a person's own command line, and with the stored cookie jar for the watch history. yt-dlp starts deno, ffmpeg and ffprobe, and ffmpeg reads a stream itself for a person's `--download-sections` | Nothing, the address's standing with YouTube, and the account's for history reads |
+| The identity provider | `goapiauth` | The issuer `OIDC_ISSUER` names, for its discovery document, and the address that document gives for the keys that sign access tokens. The keys are read again as they age, and when a token matches none of them | Nothing |
 | The trace exporter | `api/tracing` | The OTLP/HTTP endpoint `OTEL_EXPORTER_OTLP_ENDPOINT` names, only where it is set | Nothing |
 
 A request's span is what crosses to the trace exporter. It holds the method, the route, the status,
@@ -37,6 +38,7 @@ The CLI, on every workstation:
 | mpv | `cli/internal/mpv` | mpv on `PATH`, holding the terminal, during `ypl play`; its IPC socket at `$XDG_STATE_HOME/ypl/mpv.sock` during `ypl play` itself and `ypl now`; and a SIGTERM from the stand-in once the server's door refuses a turn | A subprocess, the terminal until it exits, and whatever mpv itself reaches |
 | fzf | `cli/internal/fzf` | fzf on `PATH`, drawing on the terminal, during `ypl rate` with no video named | A subprocess, and the terminal until a mix is picked |
 | yt-dlp | `cli/internal/cli` | The first yt-dlp on `PATH` that is neither this binary nor a script running `ypl ytdlp`, started by the stand-in each time mpv resolves a stream during `ypl play` | A subprocess of mpv's, whatever yt-dlp itself reaches, and this machine's standing with YouTube |
+| GitHub | `goselfupdate` | This repository's `cli/v*` releases and the commits between two of them, over HTTPS: for the update check that runs beside a command, daily by default, and for `ypl update`, which replaces this binary. A request carries the GitHub token from `GITHUB_TOKEN` or `GH_TOKEN`, or else from the command `GITHUB_TOKEN_COMMAND` names, `gh auth token` when unset. It carries none where these give none | GitHub's rate limit, and a subprocess where a command gives the token |
 
 mpv makes its own network requests, as yt-dlp does. What crosses to it is the watch URLs, the
 socket path, `--no-video` under `--audio`, the stand-in's path, `try_ytdl_first`, and whatever
