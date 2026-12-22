@@ -94,9 +94,9 @@ videos new since the last and any YouTube reports no length for, which are live 
 streams, and that is why it is hourly rather than every tick.
 
 Beside the sync, the server reads a tracklist for each video the playlists hold that has none, the
-newest in a playlist first, which `api/enrich` queues and paces. The Data API reports neither
-chapters nor comments, so these reads go through `yt-dlp`, signed in as nobody, at `YPL_YTDLP_PATH` or
-on `PATH`.
+newest in a playlist first, which `api/enrich` queues and paces. The Data API reports no
+chapters, and gives comments only through a separate call. So these reads go through `yt-dlp`, which
+reads both at once, signed in as nobody, at `YPL_YTDLP_PATH` or on `PATH`.
 
 The image carries `yt-dlp`, the deno it answers YouTube's player challenges with, and ffmpeg and
 ffprobe, which it merges formats and runs postprocessors with. A server run outside the image needs

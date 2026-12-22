@@ -1,7 +1,7 @@
 // Package ytdlp reads videos from YouTube through the yt-dlp binary, signed in
 // as nobody except for the watch history a person opens. The Data API reports
-// neither a video's chapters, its comments nor its captions, and yt-dlp reads
-// each from the watch page.
+// no chapters, and yt-dlp reads a video's chapters, comments and captions from
+// the watch page.
 //
 // Every read goes through one Door, which runs one yt-dlp process at a time,
 // paced apart, and pauses every caller once YouTube refuses the address. Each

@@ -87,9 +87,10 @@ its own client's secret instead, in its environment, and a token that lives only
 
 ## Why yt-dlp is a dependency, and what it is allowed to reach
 
-The Data API reports neither a video's chapters nor its comments, under any part or field
-combination, and the tracklist of a mix is in one or the other. So reading tracklists means driving
-yt-dlp. Nothing safer gives the same answer: there is no API to ask, and parsing the watch page
+A mix's tracklist is in the video's chapters, its description or a top comment. The Data API reports
+no chapters, under any part or field combination. It gives comments only through a call of their
+own, `commentThreads.list`, where yt-dlp reads all three at once. So reading tracklists means driving
+yt-dlp. Nothing safer gives the chapters: there is no API to ask for them, and parsing the watch page
 directly would be the same scraping with none of yt-dlp's maintenance behind it.
 
 It is a third-party binary the server executes, and it makes its own network requests. A read is
