@@ -192,9 +192,8 @@ reach. The list is `ServiceRoutes` in `api/handlers/handlers.go`, and the wire t
 | `ypl.transcripts.read` | `GET /api/v1/youtube/videos/{id}/captions`, `GET /api/v1/youtube/videos/{id}/transcript` |
 | `ypl.audio.read` | `GET /api/v1/youtube/videos/{id}/audio` |
 
-Three routes belong to a person alone: `POST /api/v1/ytdlp/runs`, `POST /api/v1/ytdlp/leases` and
-`PUT /api/v1/ytdlp/leases/{id}/outcome`. No scope lists them, so a service token sent to any of them
-is refused with 403 and `outside_service_scope`.
+A route under `/api/v1` that this table leaves out belongs to a person alone. No scope lists it, so a
+service token sent to it is refused with 403 and `outside_service_scope`.
 
 | Request | Answers with |
 | --- | --- |
