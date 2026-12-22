@@ -11,8 +11,9 @@ ypl is two programs. A server keeps the channel's playlists mirrored and reads a
 mix. A command-line client on every machine plays from it and changes it, so several machines see
 one library rather than each keeping a copy that drifts.
 
-ypl downloads nothing and plays nothing itself. The playlists stay on YouTube. mpv plays the watch
-links ypl hands it. What ypl adds is the tracklist of every mix, a record of what was heard, and the
+ypl keeps no copy of a mix and plays nothing itself. The playlists stay on YouTube. mpv plays the
+watch links ypl hands it. `ypl ytdlp` is there for a file you do want, such as a video's captions or
+audio, and saves it under the current directory. What ypl adds is the tracklist of every mix, a record of what was heard, and the
 choice of what to play next.
 
 ## Install
