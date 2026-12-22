@@ -213,7 +213,8 @@ to read them through. So are `leaseAnswerWithin` and `runAnswerWithin`, each cho
 server's own bound on the same wait.
 
 A client of the `/api/v1/youtube/` routes in another repo copies the documents it holds into its
-own suite. Four are written for such a client alone. `video_details_limit.json` holds the most ids
+own suite. The ones named here are written for such a client alone, and no test in `cli/` reads
+them. `comments.json` is the comments route's answer. `video_details_limit.json` holds the most ids
 that one read of video details names. `youtube_id_pattern.json` holds the shape of a channel or
 playlist item id in a path. `video_read_budgets.json` holds the longest that the door holds a read
 for its turn, and that the captions and audio routes hold a request before their answer begins.
