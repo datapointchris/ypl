@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -81,11 +82,34 @@ func Find(name string) (Binary, error) {
 	return Binary{path: path}, nil
 }
 
+// passedVariables name what yt-dlp, and the deno and ffmpeg it starts, read from
+// the environment: where programs, scratch files and the cache sit, the zone and
+// language they print in, and how they reach the network.
+var passedVariables = []string{
+	"PATH", "HOME", "TMPDIR", "XDG_CACHE_HOME", "TZ", "LANG", "LC_ALL",
+	"SSL_CERT_FILE", "SSL_CERT_DIR",
+	"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+}
+
+// passedEnv is the environment every yt-dlp process starts with. It names each
+// variable it passes, so the server's YouTube login and its cookie key stay out,
+// and so does any secret a later setting adds.
+func passedEnv() []string {
+	env := make([]string, 0, len(passedVariables))
+	for _, name := range passedVariables {
+		if value, set := os.LookupEnv(name); set {
+			env = append(env, name+"="+value)
+		}
+	}
+	return env
+}
+
 // run runs the binary with args in dir, or the server's own directory where dir
 // is empty, and returns what it wrote to stdout. A failure is refused's reading
 // of what it wrote to stderr, and ctx's error once ctx ended.
 func (b Binary) run(ctx context.Context, dir string, args []string, refused func(stderr string, exit error) error) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, b.path, args...)
+	cmd.Env = passedEnv()
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

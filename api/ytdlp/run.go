@@ -252,6 +252,7 @@ func (b Binary) passThrough(ctx context.Context, argv []string, floor int64) (ru
 	defer stop()
 	watch := &refusalWatch{stop: stop}
 	cmd := exec.CommandContext(runCtx, b.path, argv...)
+	cmd.Env = passedEnv()
 	cmd.Dir = made.FilesDir()
 	cmd.Stdout = stdout
 	cmd.Stderr = io.MultiWriter(stderr, watch)

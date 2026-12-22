@@ -22,11 +22,12 @@ import (
 
 // writesCaptions is yt-dlp writing a video's automatic English captions where
 // its output template names, saying so on stdout and warning on stderr, then
-// exiting with FAKE_EXIT. It writes its arguments to YPL_TEST_ARGV.
+// exiting with FAKE_EXIT. It writes its arguments to ARGV. The script sets both,
+// because the door passes yt-dlp only the variables it names.
 const writesCaptions = `for a in "$@"; do case "$a" in --output=*) out="${a#--output=}";; esac; done
 file=$(printf '%s' "$out" | sed 's/%(ext)s/en.vtt/')
 printf 'WEBVTT\n\n00:00.000 --> 00:02.000\na line someone wrote\n' > "$file"
-printf '%s\n' "$@" > "$YPL_TEST_ARGV"
+printf '%s\n' "$@" > "$ARGV"
 echo "[info] Writing video subtitles to: $file"
 echo "WARNING: a warning yt-dlp gave" >&2
 exit "${FAKE_EXIT:-0}"
@@ -38,11 +39,10 @@ func scriptDoor(t *testing.T, script string) (*ytdlp.Door, string) {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "yt-dlp")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
+	argv := filepath.Join(dir, "argv")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nARGV='"+argv+"'\n"+script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	argv := filepath.Join(dir, "argv")
-	t.Setenv("YPL_TEST_ARGV", argv)
 	binary, err := ytdlp.Find(path)
 	if err != nil {
 		t.Fatal(err)
@@ -117,9 +117,8 @@ const captionRun = `{"args": ["--skip-download", "--write-auto-subs", "-o", "x.%
 // link after --.
 func TestARunAnswersItsStreamsExitCodeAndFilesAsOneTar(t *testing.T) {
 	f := newFixture(t)
-	door, argv := scriptDoor(t, writesCaptions)
+	door, argv := scriptDoor(t, "FAKE_EXIT=1\n"+writesCaptions)
 	f.h.ReadVideosWith(door, "ypl.example.com")
-	t.Setenv("FAKE_EXIT", "1")
 
 	rec := f.postAt("ypl", "/api/v1/ytdlp/runs", captionRun)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/x-tar" {

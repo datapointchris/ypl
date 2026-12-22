@@ -127,6 +127,31 @@ func TestARunIsStoppedAtYouTubesRefusalAndPausesTheDoor(t *testing.T) {
 	}
 }
 
+// A compromised yt-dlp could carry away whatever it starts with, so neither a
+// read nor a person's run hands it the server's login or its cookie key.
+func TestYtdlpStartsWithoutTheServersSecrets(t *testing.T) {
+	t.Setenv("YOUTUBE_REFRESH_TOKEN", "a-secret")
+	t.Setenv("YPL_YOUTUBE_COOKIE_KEY", "a-secret")
+	d := reader(t, "environment")
+	_, err := d.Video(context.Background(), "Wr1tt3nVid0")
+	if err == nil || !strings.Contains(err.Error(), "PATH=") || strings.Contains(err.Error(), "a-secret") {
+		t.Errorf("a read started yt-dlp with %v, want PATH and no secret", err)
+	}
+	read, err := ReadRunArguments([]string{link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := d.Run(context.Background(), Person, read, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = made.Close() }()
+	said, err := os.ReadFile(made.StderrPath())
+	if err != nil || !strings.Contains(string(said), "PATH=") || strings.Contains(string(said), "a-secret") {
+		t.Errorf("a run started yt-dlp with %q (%v), want PATH and no secret", said, err)
+	}
+}
+
 // A lease holds the door for its hold, so the next read starts no sooner, and
 // the breaker turns a lease away as it does a read.
 func TestALeaseHoldsTheDoorAndThePauseTurnsItAway(t *testing.T) {

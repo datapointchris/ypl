@@ -71,6 +71,8 @@ func TestMain(m *testing.M) {
 	if mode := os.Getenv(fakeMode); mode != "" {
 		os.Exit(fake(mode, os.Args[1:]))
 	}
+	// The fake reads its orders from the environment, which a read passes by name.
+	passedVariables = append(passedVariables, fakeMode, fakeArgs, fakeError, fakeTestdata, fakeStamps, fakeAudio, fakeAudioHold)
 	testdata, err := filepath.Abs("testdata")
 	if err == nil {
 		err = os.Setenv(fakeTestdata, testdata)
@@ -110,6 +112,9 @@ func fake(mode string, args []string) int {
 		return 0
 	case "run":
 		return run(args)
+	case "environment":
+		fmt.Fprintln(os.Stderr, "ERROR: "+strings.Join(os.Environ(), " "))
+		return 1
 	case "refused mid-run":
 		fmt.Fprintln(os.Stderr, "ERROR: [youtube] Wr1tt3nVid0: Sign in to confirm you're not a bot")
 		time.Sleep(30 * time.Second)
