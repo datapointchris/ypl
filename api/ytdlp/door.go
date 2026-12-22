@@ -39,10 +39,6 @@ func (c Class) String() string {
 }
 
 const (
-	// RefusedPause is how long the door opens to nothing after YouTube refuses
-	// the address. YouTube's rate limit can outlast an hour, and a read sent
-	// into a refusal is what turns it into a block.
-	RefusedPause = 24 * time.Hour
 	// FailingPause is how long the door opens to nothing after reads of
 	// MaxFailuresInARow different subjects failed in a row, whatever they
 	// failed with. A refusal worded in a way this package does not recognize
@@ -57,6 +53,42 @@ const (
 	// Enrichment waits however long it takes.
 	MostWait = 2 * time.Minute
 )
+
+// refusedPauses are how long the door opens to nothing after YouTube refuses the
+// address, one refusal after another. The door runs one read at a time, so one
+// read tests YouTube as a pause ends. Refused again, that read begins the next
+// pause here, and the last repeats. Only a read can show that a refusal is
+// over, and a read sent into one can turn it into a block, so the pauses
+// lengthen.
+var refusedPauses = []time.Duration{time.Hour, 4 * time.Hour, 8 * time.Hour, 24 * time.Hour}
+
+// refusalsForgotten is how long the door runs unpaused before a refusal begins
+// refusedPauses again. An answered read does not begin them again, because
+// YouTube can refuse one kind of read, such as captions, while it answers
+// another.
+const refusalsForgotten = 24 * time.Hour
+
+// refusedPause is how long the door pauses at now, for refused, after its last
+// pause. YouTube's bot check takes the longest pause at once. A refusal of a
+// read that began before last does not lengthen it.
+func refusedPause(last Pause, now time.Time, refused error) time.Duration {
+	longest := refusedPauses[len(refusedPauses)-1]
+	length := last.Until.Sub(last.At)
+	switch {
+	case errors.Is(refused, ErrBotCheck):
+		return longest
+	case now.Before(last.Until):
+		return length
+	case now.Sub(last.Until) >= refusalsForgotten:
+		return refusedPauses[0]
+	}
+	for _, next := range refusedPauses {
+		if next > length {
+			return next
+		}
+	}
+	return longest
+}
 
 // ErrBusy is a read whose turn did not come within MostWait.
 var ErrBusy = errors.New("the server's yt-dlp stayed busy with other reads")
@@ -352,7 +384,7 @@ func (d *Door) judgeAndUnlock(terms readTerms, outcome error) (Pause, bool) {
 	var begun *Pause
 	switch counted := counts(outcome); {
 	case errors.Is(outcome, ErrRateLimited):
-		begun = &Pause{At: now, Until: now.Add(RefusedPause), Cause: PausedRefused, Error: outcome.Error()}
+		begun = &Pause{At: now, Until: now.Add(refusedPause(d.paused, now, outcome)), Cause: PausedRefused, Error: outcome.Error()}
 	case counted < 0:
 		*failed = nil
 	case counted > 0 && !slices.Contains(*failed, terms.subject):

@@ -107,7 +107,7 @@ therefore treated as untrusted input and given as little of the host as possible
   a service's, then enrichment's. Inside a read, the sleeps `YPL_YTDLP_SLEEPS` gives pace yt-dlp's own
   requests, passed by `paced()`. A lease holds the door for `LeaseHold` while a desk's own yt-dlp
   reads, or until the desk tells the door how the read ended. One refusal of the address pauses
-  every class for `RefusedPause`, a desk's included, and failures of `MaxFailuresInARow` different
+  every class for the next of `refusedPauses`, a desk's included, and failures of `MaxFailuresInARow` different
   videos in a row pause it for `FailingPause`. A person's runs keep that count apart, and pause runs
   alone. The store keeps the door's pause, so a restart does not reopen the door. `Close` stops every read under way but the
   history's, because cutting that one short loses the cookies rotated during it.

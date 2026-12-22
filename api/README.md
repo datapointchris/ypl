@@ -138,8 +138,11 @@ tracklist whose artist is a known one and whose title is not stays as written. T
 every tracklist that way whenever it opens and whenever a read stores one, the clearest first, so
 each exchange counts toward the next.
 
-When YouTube refuses a read for its rate limit or its bot check, the door makes no read of any kind
-for a day, and the next pass records the refusal. The door also pauses every read for an hour once
+When YouTube refuses a read for its rate limit, the door makes no read of any kind for an hour, and
+the next pass records the refusal. One read then tests YouTube. Where YouTube refuses that read too,
+or any other within a day of the pause's end, the next pause is 4 hours, then 8, then 24 each time.
+A day with no pause begins again at an hour. YouTube's bot check pauses the door for 24 hours at
+once. The door also pauses every read for an hour once
 reads of 3 different videos fail in a row, whatever they failed with, since only a refusal worded
 the way `api/ytdlp` spells it is recognized as one. A video failing again adds nothing, so a caller
 asking for one unreadable video again and again pauses nobody else. A person's runs of `yt-dlp`

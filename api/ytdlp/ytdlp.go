@@ -28,6 +28,10 @@ import (
 // bot check or its rate limit. Reading on is what turns a pause into a block.
 var ErrRateLimited = errors.New("YouTube is refusing reads from this address for now")
 
+// ErrBotCheck is the ErrRateLimited of YouTube's bot check, which gives no hint
+// of when it ends.
+var ErrBotCheck = fmt.Errorf("%w, with its bot check", ErrRateLimited)
+
 // ErrUnreadable is YouTube answering that no read by a signed-out session will
 // ever return the video: private, removed, members-only, blocked in this
 // country, or age-restricted.
@@ -180,10 +184,13 @@ func arguments(sleeps Sleeps, id string) []string {
 var rateLimitMarkers = []string{
 	"rate-limited by youtube",
 	"this content isn't available, try again later",
-	"confirm you're not a bot",
+	botCheckMarker,
 	"http error 429",
 	"too many requests",
 }
+
+// botCheckMarker is the rateLimitMarker of YouTube's bot check.
+const botCheckMarker = "confirm you're not a bot"
 
 // unreadableMarkers are what yt-dlp's error says when the video itself is
 // closed to a signed-out read. A bare "Video unavailable" is not one, since
@@ -249,7 +256,7 @@ func refusal(stderr string, exit error) error {
 	said := strings.Join(errorLines, "\n")
 	switch {
 	case containsAny(normalized(said), rateLimitMarkers):
-		return fmt.Errorf("%w: %s", ErrRateLimited, message)
+		return refusedAddress(said, message)
 	case Unreadable(said):
 		return fmt.Errorf("%w: %s", ErrUnreadable, message)
 	case containsAny(normalized(said), notStartedMarkers):
@@ -257,6 +264,15 @@ func refusal(stderr string, exit error) error {
 	default:
 		return fmt.Errorf("yt-dlp: %s", message)
 	}
+}
+
+// refusedAddress is YouTube's refusal of the address, naming message, where
+// said holds one of rateLimitMarkers.
+func refusedAddress(said, message string) error {
+	if strings.Contains(normalized(said), botCheckMarker) {
+		return fmt.Errorf("%w: %s", ErrBotCheck, message)
+	}
+	return fmt.Errorf("%w: %s", ErrRateLimited, message)
 }
 
 // normalized is message lowercased with its curly apostrophes straight, as the

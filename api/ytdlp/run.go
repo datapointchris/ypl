@@ -341,6 +341,6 @@ func (w *refusalWatch) check(line string) {
 	if w.refused != nil || !strings.HasPrefix(line, "ERROR:") || !containsAny(normalized(line), rateLimitMarkers) {
 		return
 	}
-	w.refused = fmt.Errorf("%w: %s", ErrRateLimited, line)
+	w.refused = refusedAddress(line, line)
 	w.stop()
 }

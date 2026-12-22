@@ -22,7 +22,7 @@ var start = time.Date(2026, 9, 17, 15, 0, 0, 0, time.UTC)
 // carrying a tracklist when it holds none, and records the reads in order. The
 // default carries one because a read that stores none holds its video back the
 // way a failed read does, which is a case a test asks for rather than gets.
-// It pauses as the door does: a refusal begins a day's pause, and a read
+// It pauses as the door does: a refusal begins a pause, and a read
 // turned away carries the pause that turned it away.
 type fakeReader struct {
 	answers map[string]error
@@ -40,7 +40,7 @@ func (f *fakeReader) Video(ctx context.Context, id string) (ytdlp.Video, error) 
 		case errors.As(err, &paused):
 			f.pause = paused.Pause
 		case errors.Is(err, ytdlp.ErrRateLimited):
-			f.pause = ytdlp.Pause{At: f.now(), Until: f.now().Add(ytdlp.RefusedPause), Cause: ytdlp.PausedRefused}
+			f.pause = ytdlp.Pause{At: f.now(), Until: f.now().Add(time.Hour), Cause: ytdlp.PausedRefused}
 		}
 		return ytdlp.Video{}, err
 	}

@@ -176,11 +176,11 @@ func TestAPersonWaitsAtMostMostWaitAndAClosedDoorTurnsEveryReadAway(t *testing.T
 	}
 }
 
-// YouTube refusing the address pauses the door for a day for every class: the
+// YouTube refusing the address pauses the door for an hour for every class: the
 // read waiting when it happens, and each read asked for after. The refused read
 // carries the pause it began. A door opened again on the same store is still
 // paused.
-func TestARefusalPausesEveryClassForADayAcrossARestart(t *testing.T) {
+func TestARefusalPausesEveryClassForAnHourAcrossARestart(t *testing.T) {
 	pauses := &memoryPauses{}
 	d := openDoor(t, pauses)
 	now := time.Now()
@@ -205,7 +205,7 @@ func TestARefusalPausesEveryClassForADayAcrossARestart(t *testing.T) {
 	}()
 	waitFor(t, d, "a person's read queuing", func() bool { return len(d.waiting[Person]) == 1 })
 	close(refuse)
-	until := now.Add(RefusedPause)
+	until := now.Add(time.Hour)
 	err := <-refused
 	if pause, ok := PauseOf(err); !errors.Is(err, ErrRateLimited) || errors.Is(err, ErrPaused) || !ok || !pause.Until.Equal(until) {
 		t.Fatalf("the refused read = %v, want ErrRateLimited carrying the pause until %v", err, until)
@@ -237,6 +237,44 @@ func TestARefusalPausesEveryClassForADayAcrossARestart(t *testing.T) {
 	reopened.now = d.now
 	if pause, held := reopened.PausedUntil(); !held || !pause.Until.Equal(until) {
 		t.Fatalf("a door reopened on the store is paused until %v (%v), want %v", pause.Until, held, until)
+	}
+}
+
+// Each refusal within a day of the last pause's end pauses the door for longer,
+// from an hour to 4, 8 and then 24, across a restart and whatever reads YouTube
+// answers in between. A day unpaused begins again at an hour, and the bot check
+// takes a day at once.
+func TestEachRefusalInTurnPausesTheDoorForLonger(t *testing.T) {
+	pauses := &memoryPauses{}
+	now := time.Now()
+	limited := fmt.Errorf("%w: HTTP Error 429", ErrRateLimited)
+	bot := refusal("ERROR: [youtube] Wr1tt3nVid0: Sign in to confirm you’re not a bot\n", errors.New("exit status 1"))
+	for i, c := range []struct {
+		after   time.Duration
+		refused error
+		want    time.Duration
+	}{
+		{0, limited, time.Hour},
+		{0, limited, 4 * time.Hour},
+		{23 * time.Hour, limited, 8 * time.Hour},
+		{0, limited, 24 * time.Hour},
+		{0, limited, 24 * time.Hour},
+		{24 * time.Hour, limited, time.Hour},
+		{0, bot, 24 * time.Hour},
+	} {
+		d := openDoor(t, pauses)
+		now = now.Add(c.after)
+		d.now = func() time.Time { return now }
+		for _, outcome := range []error{nil, c.refused} {
+			_, _ = through(context.Background(), d, readTerms{class: Person, limit: time.Minute}, func(context.Context) (struct{}, error) {
+				return struct{}{}, outcome
+			})
+		}
+		pause, held := d.PausedUntil()
+		if !held || pause.Until.Sub(now) != c.want {
+			t.Fatalf("refusal %d pauses the door for %v (%v), want %v", i, pause.Until.Sub(now), held, c.want)
+		}
+		now = pause.Until
 	}
 }
 
