@@ -396,7 +396,7 @@ The routes under `/api/v1/youtube/` that are not the history, the session or a v
 Data API live, rather than answering from the store. They exist for services, and a person's token
 reaches them too. Each call runs one at a time and is charged to the client that received the
 token, which `GET /api/v1/status` lists under `sync.quota.by_caller` beside `ypl`, the server's own
-sync. A call costs what the Data API charges for it: 1 unit a page of reads, and 50 for an append or
+sync and playlist writes. A call costs what the Data API charges for it: 1 unit a page of reads, and 50 for an append or
 a delete. The channel's uploads cost 1 unit for the channel the first time the running server reads
 that channel, then 1 a page. Before each call the server asks the same question a push does, with
 the same reserve left untouched. A call the day cannot afford answers 503 `youtube_quota_spent` with
