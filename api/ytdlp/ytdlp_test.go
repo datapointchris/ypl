@@ -404,10 +404,11 @@ func TestFindFindsTheBinaryOrSaysWhichItCouldNot(t *testing.T) {
 // Every other test runs this binary as yt-dlp, so each asserts the arguments a
 // read passes against this package's own copy of them, and an option yt-dlp no
 // longer has passes all of them. This hands each read's list to the real binary
-// and requires every option taken: a read of a URL fails at the URL, since a
-// file URL is refused once every option is taken and an option yt-dlp does not
-// know is refused before that, and the read of a caption track fails at the
-// info file it is pointed at.
+// and requires every option taken, which its exit status says. yt-dlp exits 2
+// for a fault in its options, before it reads anything. It exits 1 for a read
+// that failed once every option was taken, and each list here ends in one: a
+// file URL, which yt-dlp refuses, or for a caption track an info file that is
+// not there.
 //
 // It reaches an option renamed or removed. It does not reach a misspelled
 // extractor-arg key, which yt-dlp takes in silence, leaving the extractor's own
@@ -430,28 +431,16 @@ func TestTheRealYtdlpTakesEveryArgumentAReadPasses(t *testing.T) {
 	}
 	for name, args := range reads {
 		t.Run(name, func(t *testing.T) {
-			refusal := "file:// URLs are disabled"
-			switch name {
-			case "track":
-				refusal = "missing.json"
-			case "run":
-				// A run reads with YouTube's extractors alone, none of which
-				// takes a file URL.
-				refusal = "No suitable extractor found"
-				args[len(args)-1] = "file:///dev/null"
-			default:
+			if name != "track" {
 				args[len(args)-1] = "file:///dev/null"
 			}
 			cmd := exec.CommandContext(t.Context(), path, args...)
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
 			err := cmd.Run()
-			said := stderr.String()
-			if strings.Contains(said, "no such option") {
-				t.Fatalf("yt-dlp refused an option a read passes, running %q: %s", args, said)
-			}
-			if !strings.Contains(said, refusal) {
-				t.Fatalf("yt-dlp ran %q and said %q (%v), want every option taken and %q", args, said, err, refusal)
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+				t.Fatalf("yt-dlp ran %q and ended with %v, want exit status 1, every option taken and the read failed: %s", args, err, stderr.String())
 			}
 		})
 	}
