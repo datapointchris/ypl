@@ -407,7 +407,19 @@ A call waits up to 20 seconds for the one ahead of it, then answers 503 `youtube
 with a `Retry-After`. A caller that leaves while its call waits has nothing sent. YouTube limiting
 how fast the server calls it answers 503 `youtube_rate_limited` with a `Retry-After`. YouTube
 refusing the server's own credential or its Cloud project answers 502, and the server logs it as an
-error. Any other refusal is of what the call asked, and answers 422 `youtube_refused`.
+error.
+
+What YouTube has no record of answers by route:
+
+- Reading a playlist's items or appending to it answers 404 `not_found` for an unknown playlist, and
+  an append answers the same for an unknown video.
+- A channel's uploads answer 404 `not_found` for an unknown channel, and a video's comments for an
+  unknown video.
+- A read of video details answers 200 and leaves out each id that YouTube returns no video for.
+- Deleting an item that is already gone answers 204.
+
+A video whose comments are turned off answers 200 with `comments_disabled` true and no comments. Any
+other refusal is of what the call asked, and answers 422 `youtube_refused`.
 
 Creating, renaming and deleting a playlist write to YouTube in the request, one request at a time.
 The server records each write before sending it and settles it with YouTube's answer, and the store
