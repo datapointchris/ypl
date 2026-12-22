@@ -68,9 +68,14 @@ the resolve goes ahead with no turn, as every resolve did before the door.
 
 In the server, only `api/ytdlp` starts a process, and anything that needs more of what yt-dlp
 knows extends that package rather than running the binary somewhere else. In the CLI, these start
-one: `ypl auth login`, `ypl playlists edit`, `ypl play`, `ypl rate` and the stand-in. Each child
-gets the streams its interface needs. The browser launcher is given `os.DevNull`, because a pipe would keep
-the login blocked until the browser exits. The editor and mpv are given this process's own
+one: `ypl auth login`, `ypl playlists edit`, `ypl play`, `ypl rate` and the stand-in. The
+libraries start more. Where the config file sets `token_command`, `goclilogin` runs it for any
+command that needs a token. On macOS, reading or writing the keychain runs the `security` tool.
+Where the environment holds no GitHub token, the update check and `ypl update` run the command that
+the table above names for one.
+
+Each child gets the streams its interface needs. The browser launcher is given `os.DevNull`, because
+a pipe would keep the login blocked until the browser exits. The editor and mpv are given this process's own
 streams, because each draws an interface and takes keys, and a captured stream turns that
 interface into a string. fzf, which `ypl rate` picks a mix with, draws on the terminal itself, so
 its stdin carries the rows and its stdout the one chosen. The stand-in gives yt-dlp mpv's own
