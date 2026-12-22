@@ -11,11 +11,11 @@ each playlist's items, with an empty playlist still taking one.
 
 The server reads its settings from the environment, and refuses to start on one it cannot use.
 `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET` name the OAuth client, and `YOUTUBE_REFRESH_TOKEN`
-is the channel's refresh token. All three are required. `YOUTUBE_COOKIE_KEY`, the base64 of 32
+is the channel's refresh token. All three are required. `YPL_YOUTUBE_COOKIE_KEY`, the base64 of 32
 random bytes (`openssl rand -base64 32`), is what the watch-history cookie jar is sealed under in
 the store. Without it the history routes answer 503, and a value that is not such a key stops the
-server. The server listens on `PORT`, 8080 when unset. It keeps its store at `DATABASE_PATH`, or at
-`ypl/api.db` under `$XDG_DATA_HOME` when that is unset. The image sets `DATABASE_PATH` to
+server. The server listens on `PORT`, 8080 when unset. It keeps its store at `YPL_DATABASE_PATH`, or at
+`ypl/api.db` under `$XDG_DATA_HOME` when that is unset. The image sets `YPL_DATABASE_PATH` to
 `/var/db/ypl/ypl.db`, in a directory for the host to mount, since a store inside the container goes
 with the container. It also sets `TZ` to UTC, the zone the log lines are written in.
 
@@ -27,7 +27,7 @@ the reference the path names and the caller's client id. `/health` and `/ready` 
 With the variable unset, the server installs no exporter.
 
 One server syncs a store at a time. Before it opens the database, the server takes an exclusive
-lock on `<DATABASE_PATH>.server.lock`, and holds it until it exits. A second server started on the
+lock on `<YPL_DATABASE_PATH>.server.lock`, and holds it until it exits. A second server started on the
 same store binds its port and answers `/health`, and `/ready` answers 503 naming the server holding
 the lock. It holds every other request until the lock frees, then opens the store and answers them.
 A SIGTERM while it waits answers each held request 503 `shutting_down`. It waits a minute past the
@@ -49,7 +49,7 @@ The sync works in passes, and each pass works through a queue of jobs, earliest 
 | 5 | Read the lengths of new videos | A unit per 50 videos |
 
 The server makes a full pass as it starts, syncing every playlist whatever its count. It then
-ticks every `SYNC_INTERVAL`, 5 minutes when unset and at least a minute, give or take a fifth at
+ticks every `YPL_SYNC_INTERVAL`, 5 minutes when unset and at least a minute, give or take a fifth at
 random, and each tick queues the probe, the sweep, every unfinished push, and hourly the lengths.
 An edit wakes a pass at once, and a push made for anything else stops at its next write when one
 arrives, so the edit goes next and a later tick carries on. Syncing a playlist reads its items at a
@@ -95,7 +95,7 @@ streams, and that is why it is hourly rather than every tick.
 
 Beside the sync, the server reads a tracklist for each video the playlists hold that has none, the
 newest in a playlist first, which `api/enrich` queues and paces. The Data API reports neither
-chapters nor comments, so these reads go through `yt-dlp`, signed in as nobody, at `YTDLP_PATH` or
+chapters nor comments, so these reads go through `yt-dlp`, signed in as nobody, at `YPL_YTDLP_PATH` or
 on `PATH`.
 
 The image carries `yt-dlp`, the deno it answers YouTube's player challenges with, and ffmpeg and
@@ -104,22 +104,22 @@ ffmpeg and ffprobe on `PATH` too. Without them, a person's run falls back to one
 and `-x` fails.
 
 Every `yt-dlp` read the server makes passes through one door in `api/ytdlp`, which runs one process
-at a time. The next read starts at least `YTDLP_GAP` after the last one ended, 8 seconds when unset,
-plus up to `YTDLP_JITTER` more at random, also 8 seconds when unset. A person's read goes first,
+at a time. The next read starts at least `YPL_YTDLP_GAP` after the last one ended, 8 seconds when unset,
+plus up to `YPL_YTDLP_JITTER` more at random, also 8 seconds when unset. A person's read goes first,
 then a service's read of captions or audio, then enrichment's. Reads of one kind go in the order they
 arrived. A person's or a service's read that waits 2 minutes for its turn answers 503
 `youtube_reads_busy`, with a `Retry-After`.
 
-Inside one read, `yt-dlp` sleeps as `YTDLP_SLEEPS` says, written as `yt-dlp`'s own options:
+Inside one read, `yt-dlp` sleeps as `YPL_YTDLP_SLEEPS` says, written as `yt-dlp`'s own options:
 `--sleep-requests`, `--sleep-subtitles`, `--sleep-interval` and `--max-sleep-interval`, in seconds.
 Each one it leaves out keeps its default, which is 2 seconds between requests, 5 before each
 subtitle, and 8 to 16 before each download. The server refuses to start on a value it cannot read,
 and logs the gap, jitter and sleeps it uses.
 
-Enrichment keeps its own pace on top of the door's. Its reads come at least `ENRICH_PACE` apart, 90
+Enrichment keeps its own pace on top of the door's. Its reads come at least `YPL_ENRICH_PACE` apart, 90
 seconds when unset, and up to twice that at random, so they never arrive in a burst. The store keeps
 when the latest read began, so a server that restarts waits out the pace from it before its first
-read. Each pass records what the reads did since the pass before. `ENRICH_PACE=off` reads no
+read. Each pass records what the reads did since the pass before. `YPL_ENRICH_PACE=off` reads no
 tracklist, and a server configured that way starts without `yt-dlp`. Without one, every read of a
 video and the history answer 503 `youtube_reads_unavailable`.
 
@@ -170,8 +170,8 @@ server serves no metadata while `PUBLIC_URL` is unset, because only the deployme
 address.
 
 The client id the token was issued to decides who it speaks for. An id starting with
-`CLI_CLIENT_ID_PREFIX`, `ypl-cli-` when unset, is a person's CLI, and its token must name the person
-in `sub`. An id starting with `SERVICE_CLIENT_ID_PREFIX`, `ypl-svc-` when unset, is a service that
+`YPL_CLI_CLIENT_ID_PREFIX`, `ypl-cli-` when unset, is a person's CLI, and its token must name the person
+in `sub`. An id starting with `YPL_SERVICE_CLIENT_ID_PREFIX`, `ypl-svc-` when unset, is a service that
 authenticated with the client-credentials grant. Its token speaks for no person, and must carry its
 scopes as a non-empty `scp` list. A token from any other client is refused with 401.
 
@@ -300,7 +300,7 @@ form as the rating's position, marked approximate. It is read from the history p
 with `--write-pages` during the same read, so it costs no second request.
 
 The session is a Netscape cookie jar, kept in the store sealed with AES-256-GCM under
-`YOUTUBE_COOKIE_KEY`, so a copy of the store carries no usable session. A jar sealed under another
+`YPL_YOUTUBE_COOKIE_KEY`, so a copy of the store carries no usable session. A jar sealed under another
 key answers 409 `youtube_session_missing`, and is replaced by sending one again. YouTube rotates
 the cookies of a session open in a browser, which invalidates an exported copy. So the jar is
 exported from a private window that is then closed, and no browser opens the session again.
@@ -312,7 +312,7 @@ is refused with 422 `cookie_jar_signed_out`, and the session already held is kep
 signed out later answers 502 `youtube_signed_out` and is recorded, and `GET /api/v1/status`
 answers the session's `last_ok_ts` and `last_refused_ts` under `youtube_session`, so a refusal
 later than the last ok read is the jar to export again. With no session, the history answers 409
-`youtube_session_missing`. A server with no `yt-dlp` or no `YOUTUBE_COOKIE_KEY` answers 503
+`youtube_session_missing`. A server with no `yt-dlp` or no `YPL_YOUTUBE_COOKIE_KEY` answers 503
 `youtube_reads_unavailable`, and its message names which of the two it lacks.
 While the door's pause holds, the history answers 503 `youtube_reads_paused` without reading,
 because a read sent into a refusal can turn it into a block on the account.

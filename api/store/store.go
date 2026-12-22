@@ -189,11 +189,15 @@ type Tx struct {
 	*generated.Queries
 }
 
-// Path is DATABASE_PATH, or api.db in ypl's directory under $XDG_DATA_HOME.
+// Path is YPL_DATABASE_PATH, or api.db in ypl's directory under $XDG_DATA_HOME.
 // The database is data rather than state: the server keeps the only copy of
 // what it stores.
 func Path() (string, error) {
-	if path := os.Getenv("DATABASE_PATH"); path != "" {
+	path := os.Getenv("YPL_DATABASE_PATH")
+	if retired := os.Getenv("DATABASE_PATH"); retired != "" && retired != path {
+		return "", errors.New("DATABASE_PATH is retired: set YPL_DATABASE_PATH instead")
+	}
+	if path != "" {
 		return path, nil
 	}
 	data := os.Getenv("XDG_DATA_HOME")

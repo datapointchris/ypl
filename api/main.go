@@ -5,25 +5,25 @@
 // YOUTUBE_CLIENT_SECRET and YOUTUBE_REFRESH_TOKEN name, answers liveness and
 // readiness probes, logs JSON to stdout, and drains in-flight requests and the
 // sync on SIGINT or SIGTERM. The sync makes a full pass as it starts, then a
-// tick every SYNC_INTERVAL (5m when unset) give or take a fifth, and a pass at
+// tick every YPL_SYNC_INTERVAL (5m when unset) give or take a fifth, and a pass at
 // once whenever an edit arrives.
 //
-// Every read it makes with the yt-dlp binary YTDLP_PATH names (yt-dlp on PATH
+// Every read it makes with the yt-dlp binary YPL_YTDLP_PATH names (yt-dlp on PATH
 // when unset) waits at one door, which runs one at a time with a gap between
-// them: YTDLP_GAP, 8s when unset, and up to YTDLP_JITTER more at random, 8s
-// when unset. YTDLP_SLEEPS sets yt-dlp's own sleeps inside each read, written
+// them: YPL_YTDLP_GAP, 8s when unset, and up to YPL_YTDLP_JITTER more at random, 8s
+// when unset. YPL_YTDLP_SLEEPS sets yt-dlp's own sleeps inside each read, written
 // as its options, and each it leaves out keeps ytdlp.DefaultPace's. The door
 // also runs a person's own yt-dlp, and leases its turn to a read a person's
 // desk makes. Beside the sync it reads tracklists through the door, at least
-// ENRICH_PACE apart (90s when unset) and up to twice that at random.
-// ENRICH_PACE=off reads no tracklist, and reading none needs no yt-dlp. The
+// YPL_ENRICH_PACE apart (90s when unset) and up to twice that at random.
+// YPL_ENRICH_PACE=off reads no tracklist, and reading none needs no yt-dlp. The
 // door also serves a video's captions, transcript and audio when asked, and
 // the watch history with the cookie jar `ypl server cookies set` stores, when
-// YOUTUBE_COOKIE_KEY holds the key the jar is sealed under in the store.
+// YPL_YOUTUBE_COOKIE_KEY holds the key the jar is sealed under in the store.
 //
 // It answers /api/v1 only to a request carrying an access token the identity
 // provider OIDC_ISSUER signed for a client whose id starts with
-// CLI_CLIENT_ID_PREFIX (ypl-cli- when unset) or SERVICE_CLIENT_ID_PREFIX
+// YPL_CLI_CLIENT_ID_PREFIX (ypl-cli- when unset) or YPL_SERVICE_CLIENT_ID_PREFIX
 // (ypl-svc- when unset). A service client reaches only the routes its scopes
 // list. The provider is read beside the sync rather than before it, so a
 // provider that is down holds back only the requests that need a token.
@@ -85,12 +85,12 @@ const shutdownGrace = max(handlers.DrainBound, ytdlp.DrainBound, reconcile.Write
 // server has stopped serving.
 const traceFlushLimit = 5 * time.Second
 
-// defaultSyncInterval is the mean wait between ticks when SYNC_INTERVAL is
+// defaultSyncInterval is the mean wait between ticks when YPL_SYNC_INTERVAL is
 // unset. A tick reads the listing and one average playlist, which reconcile's
 // quota guard keeps back for every tick left in the day.
 const defaultSyncInterval = 5 * time.Minute
 
-// leastSyncInterval is the shortest SYNC_INTERVAL the server takes. A day of
+// leastSyncInterval is the shortest YPL_SYNC_INTERVAL the server takes. A day of
 // ticks any closer spends on reads alone what the pushes need.
 const leastSyncInterval = time.Minute
 
@@ -138,10 +138,10 @@ func start(ctx context.Context) error {
 	}
 	// Only a configuration that reads tracklists cannot start without yt-dlp.
 	// Without it, every other read through the door answers 503.
-	binary, missing := ytdlp.Find(envOr("YTDLP_PATH", "yt-dlp"))
+	binary, missing := ytdlp.Find(envOr("YPL_YTDLP_PATH", "yt-dlp"))
 	switch {
 	case missing != nil && reads:
-		return fmt.Errorf("%w: install yt-dlp or set YTDLP_PATH to it", missing)
+		return fmt.Errorf("%w: install yt-dlp or set YPL_YTDLP_PATH to it", missing)
 	case missing != nil:
 		slog.Warn("no yt-dlp, so the server reads no caption, audio or watch history", "err", missing)
 	default:
@@ -291,11 +291,11 @@ func takeServerLock(ctx context.Context, path string, hold *storeHold) (func(), 
 }
 
 // defaultClientIDPrefix starts the id of every person's CLI client whose tokens
-// the API accepts when CLI_CLIENT_ID_PREFIX is unset.
+// the API accepts when YPL_CLI_CLIENT_ID_PREFIX is unset.
 const defaultClientIDPrefix = "ypl-cli-"
 
 // defaultServiceClientIDPrefix starts the id of every service client whose
-// tokens the API accepts when SERVICE_CLIENT_ID_PREFIX is unset.
+// tokens the API accepts when YPL_SERVICE_CLIENT_ID_PREFIX is unset.
 const defaultServiceClientIDPrefix = "ypl-svc-"
 
 // identityProvider reads OIDC_ISSUER, which has no default, and the two client
@@ -305,37 +305,37 @@ func identityProvider() (issuer, clientIDPrefix, serviceClientIDPrefix string, e
 	if issuer == "" {
 		return "", "", "", errors.New("OIDC_ISSUER is unset: set it to the identity provider whose keys sign the CLI's access tokens")
 	}
-	return issuer, envOr("CLI_CLIENT_ID_PREFIX", defaultClientIDPrefix), envOr("SERVICE_CLIENT_ID_PREFIX", defaultServiceClientIDPrefix), nil
+	return issuer, envOr("YPL_CLI_CLIENT_ID_PREFIX", defaultClientIDPrefix), envOr("YPL_SERVICE_CLIENT_ID_PREFIX", defaultServiceClientIDPrefix), nil
 }
 
-// syncInterval is SYNC_INTERVAL as a duration, or defaultSyncInterval when it is
+// syncInterval is YPL_SYNC_INTERVAL as a duration, or defaultSyncInterval when it is
 // unset.
 func syncInterval() (time.Duration, error) {
-	raw := os.Getenv("SYNC_INTERVAL")
+	raw := os.Getenv("YPL_SYNC_INTERVAL")
 	if raw == "" {
 		return defaultSyncInterval, nil
 	}
 	interval, err := time.ParseDuration(raw)
 	if err != nil || interval < leastSyncInterval {
-		return 0, fmt.Errorf("SYNC_INTERVAL %q is not a duration of at least %v, such as 5m", raw, leastSyncInterval)
+		return 0, fmt.Errorf("YPL_SYNC_INTERVAL %q is not a duration of at least %v, such as 5m", raw, leastSyncInterval)
 	}
 	return interval, nil
 }
 
 // defaultEnrichPace is the least time between two reads of videos when
-// ENRICH_PACE is unset. Each wait adds up to the pace again at random, so reads
+// YPL_ENRICH_PACE is unset. Each wait adds up to the pace again at random, so reads
 // average one every pace and a half. yt-dlp reads from the server's own
 // address, which YouTube throttles after reads that come too fast.
 const defaultEnrichPace = 90 * time.Second
 
-// enrichment is the limits the reading of videos keeps to, from ENRICH_PACE or
+// enrichment is the limits the reading of videos keeps to, from YPL_ENRICH_PACE or
 // defaultEnrichPace when it is unset, and whether to read videos at all, which
-// ENRICH_PACE=off says not to.
+// YPL_ENRICH_PACE=off says not to.
 func enrichment() (enrich.Limits, bool, error) {
-	if raw := os.Getenv("ENRICH_VIDEOS_PER_RUN"); raw != "" {
-		return enrich.Limits{}, false, fmt.Errorf("ENRICH_VIDEOS_PER_RUN %q is not a setting this server reads: videos are read one at a time, ENRICH_PACE apart, and ENRICH_PACE=off reads none", raw)
+	if raw := os.Getenv("YPL_ENRICH_VIDEOS_PER_RUN"); raw != "" {
+		return enrich.Limits{}, false, fmt.Errorf("YPL_ENRICH_VIDEOS_PER_RUN %q is not a setting this server reads: videos are read one at a time, YPL_ENRICH_PACE apart, and YPL_ENRICH_PACE=off reads none", raw)
 	}
-	raw := os.Getenv("ENRICH_PACE")
+	raw := os.Getenv("YPL_ENRICH_PACE")
 	switch raw {
 	case "":
 		return enrich.Limits{Pace: defaultEnrichPace}, true, nil
@@ -344,12 +344,12 @@ func enrichment() (enrich.Limits, bool, error) {
 	}
 	pace, err := time.ParseDuration(raw)
 	if err != nil || pace <= 0 {
-		return enrich.Limits{}, false, fmt.Errorf("ENRICH_PACE %q is not a positive duration, such as 90s, or off to read no video", raw)
+		return enrich.Limits{}, false, fmt.Errorf("YPL_ENRICH_PACE %q is not a positive duration, such as 90s, or off to read no video", raw)
 	}
 	return enrich.Limits{Pace: pace}, true, nil
 }
 
-// doorPace is the door's pace from YTDLP_GAP, YTDLP_JITTER and YTDLP_SLEEPS,
+// doorPace is the door's pace from YPL_YTDLP_GAP, YPL_YTDLP_JITTER and YPL_YTDLP_SLEEPS,
 // each falling back to ytdlp.DefaultPace's where it is unset. A gap of no
 // time would read as fast as YouTube answers, so it is refused.
 func doorPace() (ytdlp.Pace, error) {
@@ -359,8 +359,8 @@ func doorPace() (ytdlp.Pace, error) {
 		into  *time.Duration
 		least time.Duration
 	}{
-		{"YTDLP_GAP", &pace.Gap, time.Second},
-		{"YTDLP_JITTER", &pace.Jitter, 0},
+		{"YPL_YTDLP_GAP", &pace.Gap, time.Second},
+		{"YPL_YTDLP_JITTER", &pace.Jitter, 0},
 	} {
 		raw := os.Getenv(setting.name)
 		if raw == "" {
@@ -372,10 +372,10 @@ func doorPace() (ytdlp.Pace, error) {
 		}
 		*setting.into = parsed
 	}
-	if raw := os.Getenv("YTDLP_SLEEPS"); raw != "" {
+	if raw := os.Getenv("YPL_YTDLP_SLEEPS"); raw != "" {
 		sleeps, err := ytdlp.ParseSleeps(raw)
 		if err != nil {
-			return ytdlp.Pace{}, fmt.Errorf("YTDLP_SLEEPS: %w", err)
+			return ytdlp.Pace{}, fmt.Errorf("YPL_YTDLP_SLEEPS: %w", err)
 		}
 		pace.Sleeps = sleeps
 	}
@@ -490,33 +490,33 @@ func probe(w http.ResponseWriter, code int, status string) {
 	wire.JSON(w, code, map[string]string{"status": status})
 }
 
-// cookieSealer seals the stored cookie jar under YOUTUBE_COOKIE_KEY. It is nil
+// cookieSealer seals the stored cookie jar under YPL_YOUTUBE_COOKIE_KEY. It is nil
 // where the key is unset, and then no watch history is read. A key that is set
 // and unusable stops the server.
 func cookieSealer() (*jarseal.Sealer, error) {
-	key := os.Getenv("YOUTUBE_COOKIE_KEY")
+	key := os.Getenv("YPL_YOUTUBE_COOKIE_KEY")
 	if key == "" {
-		slog.Warn("no YOUTUBE_COOKIE_KEY, so the watch history is not read")
+		slog.Warn("no YPL_YOUTUBE_COOKIE_KEY, so the watch history is not read")
 		return nil, nil
 	}
 	sealer, err := jarseal.New(key)
 	if err != nil {
-		return nil, fmt.Errorf("YOUTUBE_COOKIE_KEY: %w", err)
+		return nil, fmt.Errorf("YPL_YOUTUBE_COOKIE_KEY: %w", err)
 	}
 	return sealer, nil
 }
 
 // historyAbsence is why the server reads no watch history: it found no yt-dlp
-// to read it with, YOUTUBE_COOKIE_KEY is unset so no session can be sealed, or
+// to read it with, YPL_YOUTUBE_COOKIE_KEY is unset so no session can be sealed, or
 // both. The history routes answer it in their 503.
 func historyAbsence(noYtdlp, noKey bool) string {
 	switch {
 	case noYtdlp && noKey:
-		return "it has no yt-dlp, and YOUTUBE_COOKIE_KEY is unset"
+		return "it has no yt-dlp, and YPL_YOUTUBE_COOKIE_KEY is unset"
 	case noYtdlp:
 		return "it has no yt-dlp"
 	default:
-		return "YOUTUBE_COOKIE_KEY is unset"
+		return "YPL_YOUTUBE_COOKIE_KEY is unset"
 	}
 }
 

@@ -68,7 +68,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates tzdata wget && \
     rm -rf /var/lib/apt/lists/*
 
-# yt-dlp ships in the image, pinned. The server reads videos unless ENRICH_PACE
+# yt-dlp ships in the image, pinned. The server reads videos unless YPL_ENRICH_PACE
 # is off, and refuses to start without the binary when it does, so an image
 # without it would run only the one configuration that reads no video.
 #
@@ -123,7 +123,7 @@ COPY --from=builder /build/reset-enrichment /usr/local/bin/reset-enrichment
 # environment variable to point the server at it. Left unset, the server would
 # resolve its own default under the container filesystem, and a database inside
 # the image is destroyed by the next pull with nothing reporting it.
-ENV DATABASE_PATH=/var/db/ypl/ypl.db
+ENV YPL_DATABASE_PATH=/var/db/ypl/ypl.db
 
 # The port EXPOSE names, so the two cannot disagree and `docker run -P` cannot
 # publish a port with nothing behind it.

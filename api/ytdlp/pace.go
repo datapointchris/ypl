@@ -43,7 +43,7 @@ func (p Pace) next() time.Duration {
 
 // sleepOptions is each yt-dlp option Sleeps sets, by every spelling yt-dlp
 // takes for it, and the field it sets. The first spelling is how it is passed.
-// It is the one list of them: the server's YTDLP_SLEEPS and a person's run
+// It is the one list of them: the server's YPL_YTDLP_SLEEPS and a person's run
 // both read their sleeps by it.
 var sleepOptions = []struct {
 	spellings []string

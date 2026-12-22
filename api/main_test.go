@@ -287,14 +287,14 @@ func TestIdentityProviderRequiresAnIssuerAndDefaultsThePrefixes(t *testing.T) {
 	}
 
 	t.Setenv("OIDC_ISSUER", "https://id.example")
-	t.Setenv("CLI_CLIENT_ID_PREFIX", "")
-	t.Setenv("SERVICE_CLIENT_ID_PREFIX", "")
+	t.Setenv("YPL_CLI_CLIENT_ID_PREFIX", "")
+	t.Setenv("YPL_SERVICE_CLIENT_ID_PREFIX", "")
 	issuer, cli, service, err := identityProvider()
 	if err != nil || issuer != "https://id.example" || cli != "ypl-cli-" || service != "ypl-svc-" {
 		t.Fatalf("identityProvider = %q, %q, %q, %v, want the issuer, ypl-cli- and ypl-svc-", issuer, cli, service, err)
 	}
-	t.Setenv("CLI_CLIENT_ID_PREFIX", "ypl-test-")
-	t.Setenv("SERVICE_CLIENT_ID_PREFIX", "ypl-job-")
+	t.Setenv("YPL_CLI_CLIENT_ID_PREFIX", "ypl-test-")
+	t.Setenv("YPL_SERVICE_CLIENT_ID_PREFIX", "ypl-job-")
 	if _, cli, service, err := identityProvider(); err != nil || cli != "ypl-test-" || service != "ypl-job-" {
 		t.Fatalf("identityProvider prefixes = %q, %q, %v, want ypl-test- and ypl-job-", cli, service, err)
 	}
@@ -526,9 +526,9 @@ func startChild(t *testing.T, issuer string, env ...string) *child {
 	// service configured to read videos needs a yt-dlp to read them with, and
 	// this test binary stands in for one: the store holds no video, so
 	// enrichment reads none and never runs it.
-	cmd.Env = append(os.Environ(), serveChild+"=1", "PORT=0", "DATABASE_PATH="+database,
+	cmd.Env = append(os.Environ(), serveChild+"=1", "PORT=0", "YPL_DATABASE_PATH="+database,
 		"YOUTUBE_CLIENT_ID=id", "YOUTUBE_CLIENT_SECRET=secret", "YOUTUBE_REFRESH_TOKEN=token",
-		"OIDC_ISSUER="+issuer, "YTDLP_PATH="+os.Args[0],
+		"OIDC_ISSUER="+issuer, "YPL_YTDLP_PATH="+os.Args[0],
 		"HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "NO_PROXY=")
 	cmd.Env = append(cmd.Env, env...)
 	stdout, err := cmd.StdoutPipe()
@@ -588,7 +588,7 @@ func TestAServiceReadingNoVideoStartsWithNoYtdlp(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts the service as a child process")
 	}
-	c := startChild(t, "http://127.0.0.1:1", "ENRICH_PACE=off", "YTDLP_PATH="+filepath.Join(t.TempDir(), "absent"), "PATH=")
+	c := startChild(t, "http://127.0.0.1:1", "YPL_ENRICH_PACE=off", "YPL_YTDLP_PATH="+filepath.Join(t.TempDir(), "absent"), "PATH=")
 
 	if code, _ := c.get(t, "/health", ""); code != http.StatusOK {
 		t.Errorf("/health = %d, want 200 from a service with no yt-dlp and no video to read", code)

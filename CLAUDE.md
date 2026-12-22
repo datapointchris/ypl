@@ -95,8 +95,8 @@ therefore treated as untrusted input and given as little of the host as possible
   document, so nothing is written to disk and no media is fetched. A caption read writes the one
   track it picks, and an audio read the one file, each to a directory removed when the answer ends.
 - **One process at a time, through the door.** `api/ytdlp.Door` starts the next read at least
-  `YTDLP_GAP`, plus up to `YTDLP_JITTER` at random, after the last ended: a person's first, then
-  a service's, then enrichment's. Inside a read, the sleeps `YTDLP_SLEEPS` gives pace yt-dlp's own
+  `YPL_YTDLP_GAP`, plus up to `YPL_YTDLP_JITTER` at random, after the last ended: a person's first, then
+  a service's, then enrichment's. Inside a read, the sleeps `YPL_YTDLP_SLEEPS` gives pace yt-dlp's own
   requests, passed by `paced()`. A lease holds the door for `LeaseHold` while a desk's own yt-dlp
   reads, or until the desk tells the door how the read ended. One refusal of the address pauses
   every class for `RefusedPause`, a desk's included, and failures of `MaxFailuresInARow` different
@@ -147,12 +147,12 @@ history page in that directory, and `api/ytdlp` reads each entry's resume point 
 reshapes loses the resume points, never the history. Reads happen only when a person asks for the
 history, and none is made while the door's pause holds. Nothing else
 is handed to yt-dlp with the jar, and a video read never sees it. The store holds the jar sealed
-by `api/jarseal` under `YOUTUBE_COOKIE_KEY`, which reaches only the server's environment, so a
+by `api/jarseal` under `YPL_YOUTUBE_COOKIE_KEY`, which reaches only the server's environment, so a
 backup of the store carries no usable session.
 
-The server needs yt-dlp only when it is configured to read videos. `ENRICH_PACE=off` is a
+The server needs yt-dlp only when it is configured to read videos. `YPL_ENRICH_PACE=off` is a
 supported configuration and starts without one. The server looks for yt-dlp at start whatever
-`ENRICH_PACE` says, and the history, video-read, run and lease routes answer 503 when it found
+`YPL_ENRICH_PACE` says, and the history, video-read, run and lease routes answer 503 when it found
 none. `ypl play` reads that 503 from a lease as a server with no door, and plays without one. It
 reads a 404 the same way, since a server older than the lease route has no door to lease either.
 So does a server it cannot reach, and one that answers neither a turn nor the door's own refusal.

@@ -44,12 +44,12 @@ func countVideos(t *testing.T, st *Store) int64 {
 }
 
 func TestPathPrefersTheEnvironmentThenDataHome(t *testing.T) {
-	t.Setenv("DATABASE_PATH", "/data/ypl.db")
+	t.Setenv("YPL_DATABASE_PATH", "/data/ypl.db")
 	if got, err := Path(); err != nil || got != "/data/ypl.db" {
-		t.Fatalf("Path with DATABASE_PATH set = %q, %v", got, err)
+		t.Fatalf("Path with YPL_DATABASE_PATH set = %q, %v", got, err)
 	}
 
-	t.Setenv("DATABASE_PATH", "")
+	t.Setenv("YPL_DATABASE_PATH", "")
 	t.Setenv("XDG_DATA_HOME", "/share")
 	if got, err := Path(); err != nil || got != "/share/ypl/api.db" {
 		t.Fatalf("Path under XDG_DATA_HOME = %q, %v", got, err)
