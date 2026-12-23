@@ -100,6 +100,18 @@ func Orient(lists map[string][]Track) []string {
 	}
 	slices.Sort(videos)
 
+	// keysOf is credited, worked out once for each side's text, because each
+	// list left is judged again after every exchange.
+	credit := map[string][]string{}
+	keysOf := func(side string) []string {
+		keys, read := credit[side]
+		if !read {
+			keys = credited(side)
+			credit[side] = keys
+		}
+		return keys
+	}
+
 	// credits is how many tracklists credit each artist, and own the artists
 	// each one credits, so a tracklist is never judged against itself.
 	credits := map[string]int{}
@@ -107,7 +119,7 @@ func Orient(lists map[string][]Track) []string {
 	count := func(video string, by int) {
 		own[video] = map[string]bool{}
 		for _, track := range lists[video] {
-			for _, key := range credited(track.Artist) {
+			for _, key := range keysOf(track.Artist) {
 				own[video][key] = true
 			}
 		}
@@ -119,7 +131,7 @@ func Orient(lists map[string][]Track) []string {
 		count(video, 1)
 	}
 	known := func(video, side string) bool {
-		for _, key := range credited(side) {
+		for _, key := range keysOf(side) {
 			if others := credits[key]; others > 1 || others == 1 && !own[video][key] {
 				return true
 			}
@@ -159,14 +171,22 @@ func Orient(lists map[string][]Track) []string {
 	// The annotated pass first, because it consults no other tracklist and so
 	// can read a mix whose artists the rest of the library never names. Every
 	// list it exchanges credits its artists correctly from then on, which is
-	// evidence the corroborated pass would otherwise not have.
+	// evidence the corroborated pass would otherwise not have. An exchange
+	// changes no list but its own, which is not judged again, so each list's
+	// annotations are counted once.
+	type annotations struct{ titles, artists int }
+	noted := make(map[string]annotations, len(videos))
+	for _, video := range videos {
+		titles, artists := annotated(lists[video])
+		noted[video] = annotations{titles: titles, artists: artists}
+	}
 	for {
 		clearest, margin := "", 0
 		for _, video := range videos {
 			if slices.Contains(exchanged, video) {
 				continue
 			}
-			titles, artists := annotated(lists[video])
+			titles, artists := noted[video].titles, noted[video].artists
 			if artists >= MinimumAnnotatedArtists && artists >= 2*titles && artists-titles > margin {
 				clearest, margin = video, artists-titles
 			}
