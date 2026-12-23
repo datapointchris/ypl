@@ -17,8 +17,8 @@ import (
 )
 
 // Exit 2 is the only answer that tells a caller to try different arguments
-// rather than to try again later, so every mistake it can make before a request
-// is sent has to reach it.
+// rather than to try again later, so every mistake it can make in what it types
+// has to reach it, whether this tree or the server refuses it.
 func TestEveryInvocationMistakeExitsTwo(t *testing.T) {
 	for _, args := range [][]string{
 		{"nope"},
@@ -44,6 +44,11 @@ func TestEveryInvocationMistakeExitsTwo(t *testing.T) {
 		if got := f.run(args...); got.code != 2 {
 			t.Errorf("%v exited %d, want 2: %s%s", args, got.code, got.out, got.err)
 		}
+	}
+
+	refused := newFixture(t, refuses(http.StatusBadRequest, "invalid_parameter", `rated "maybe" is not like, dislike, note or unrated`))
+	if got := refused.run("videos", "list", "--rated", "maybe"); got.code != 2 || !strings.Contains(got.err, `"maybe"`) {
+		t.Errorf("a value the server refused exited %d saying %q, want 2 and the server's sentence", got.code, got.err)
 	}
 
 	f := newFixture(t, serves(nil))

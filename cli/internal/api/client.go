@@ -56,11 +56,17 @@ type Refusal struct {
 	// RetryAfter is when the server said to ask again, and 0 where it said
 	// nothing.
 	RetryAfter time.Duration
+	// LaterPage marks a refusal of a page past a list's first.
+	LaterPage bool
 }
 
 // CodeUnknownField is the server refusing a field of the body it was sent
 // that its route does not take.
 const CodeUnknownField = "unknown_field"
+
+// CodeInvalidParameter is the server refusing a value in the query, such as a
+// sort it does not know.
+const CodeInvalidParameter = "invalid_parameter"
 
 // The codes of a reference that names nothing the server holds.
 const (
@@ -89,6 +95,13 @@ func (r *Refusal) Error() string {
 // request, which is answered by logging in again and never by a different
 // request.
 func (r *Refusal) Unauthorized() bool { return r.Status == http.StatusUnauthorized }
+
+// Mistyped reports whether the server refused a value the caller chose. The
+// first page of a list took every such value, so a refusal of a later page is
+// about the row it starts after, which the client chose.
+func (r *Refusal) Mistyped() bool {
+	return r.Code == CodeInvalidParameter && !r.LaterPage
+}
 
 // Get reads path into out.
 func (c *Client) Get(ctx context.Context, path string, out any) error {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -61,6 +62,10 @@ func collect[T any](ctx context.Context, c *Client, path string, pairs [][2]stri
 		var raw json.RawMessage
 		target := query(path, asked...)
 		if err := c.Get(ctx, target, &raw); err != nil {
+			var refusal *Refusal
+			if errors.As(err, &refusal) {
+				refusal.LaterPage = after != ""
+			}
 			return Page[T]{}, err
 		}
 		if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && trimmed[0] == '[' {

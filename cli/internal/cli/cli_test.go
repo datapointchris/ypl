@@ -528,6 +528,19 @@ func TestPlaysListReadsAsManyPagesAsTheLimitTakes(t *testing.T) {
 	if secondAsk.Get("limit") != "50" || secondAsk.Get("starting_after") != "id-100" {
 		t.Errorf("second page asked %q, want 50 rows after id-100", secondAsk.Encode())
 	}
+
+	// A list that changed between two pages refuses the row this client chose
+	// to start after, so nothing typed was wrong and the same command can work.
+	changed := newFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("starting_after") {
+			refuses(http.StatusBadRequest, "invalid_parameter", "read it again from the start")(w, r)
+			return
+		}
+		serves(map[string]string{"/api/v1/plays": pages[0]})(w, r)
+	})
+	if got := changed.run("plays", "list", "--limit", "150"); got.code != 1 {
+		t.Errorf("a list that changed between pages exited %d, want 1", got.code)
+	}
 }
 
 // play is one play as the server sends it, keyed so a test can read the cursor

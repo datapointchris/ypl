@@ -6,6 +6,8 @@ import (
 
 	"github.com/datapointchris/goclikit"
 	"github.com/spf13/cobra"
+
+	"github.com/datapointchris/ypl/cli/internal/api"
 )
 
 // exitCode is an answer that is not a success and not a failure: the command
@@ -49,8 +51,8 @@ func moved(name, to string) *cobra.Command {
 }
 
 // exitCodeFor is the process exit code for err: 0 for success, 2 for a usage
-// mistake, 4 where no answer came, an exitCode's own value, and 1 for
-// anything else.
+// mistake or a value the server refused, 4 where no answer came, an exitCode's
+// own value, and 1 for anything else.
 //
 // One marker covers both what this tree refuses and what cobra refuses before
 // any RunE runs, because goclikit.UsageError wraps to the same sentinel cobra's
@@ -64,6 +66,10 @@ func exitCodeFor(err error) int {
 		return int(code)
 	}
 	if errors.Is(err, goclikit.ErrUsage) {
+		return 2
+	}
+	var refusal *api.Refusal
+	if errors.As(err, &refusal) && refusal.Mistyped() {
 		return 2
 	}
 	var none *noAnswer

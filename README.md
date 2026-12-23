@@ -117,10 +117,10 @@ Every read takes `--json`, which writes a stable shape to stdout and nothing els
 nothing in it is `[]` rather than `null`, so one filter works on every answer. A command that prints
 one string, like `config path` or `auth token`, takes no `--json`.
 
-Exit codes are 0 for success, 2 for an invocation the CLI would not accept, and 1 for a command that
-ran and failed. A few reads also spend a code on a real state rather than a failure, after writing
-their answer, so a status bar or a timer can run them unguarded. Each one's `--help` names the
-state and its code.
+Exit codes are 0 for success, 2 for an invocation that the CLI or the server would not accept, and 1
+for a command that ran and failed. A few reads also spend a code on a real state rather than a
+failure, after writing their answer, so a status bar or a timer can run them unguarded. Each one's
+`--help` names the state and its code.
 
 `--no-input` forbids every prompt, so a script can take the non-interactive path from a terminal. A
 delete then needs `--yes`. An edit then needs its buffer piped in.
