@@ -614,6 +614,18 @@ WHERE
     AND artist IS NOT NULL AND artist != ''
 GROUP BY video_id, artist;
 
+-- name: ListArtistsOfVideos :many
+-- The artists of the videos video_ids names, as ListVideoArtists lists them.
+SELECT
+    video_id,
+    artist,
+    CAST(count(*) AS INTEGER) AS appearances
+FROM tracks
+WHERE
+    video_id IN (sqlc.slice(video_ids))
+    AND artist IS NOT NULL AND artist != ''
+GROUP BY video_id, artist;
+
 -- name: ListVideoPlaylists :many
 -- Every playlist holding each video, in no order.
 SELECT DISTINCT
@@ -632,6 +644,17 @@ SELECT DISTINCT
 FROM playlist_entries AS pe
 INNER JOIN playlists AS p ON pe.playlist_id = p.playlist_id
 WHERE pe.video_id = ?;
+
+-- name: ListPlaylistsOfVideos :many
+-- Every playlist holding each of the videos video_ids names, as
+-- ListVideoPlaylists lists them.
+SELECT DISTINCT
+    pe.video_id,
+    p.playlist_id,
+    p.title
+FROM playlist_entries AS pe
+INNER JOIN playlists AS p ON pe.playlist_id = p.playlist_id
+WHERE pe.video_id IN (sqlc.slice(video_ids));
 
 -- name: InsertPlay :execrows
 -- Records a play under the next handle, past every handle a deleted play

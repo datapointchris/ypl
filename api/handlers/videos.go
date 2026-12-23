@@ -165,10 +165,8 @@ func (h *Handlers) listVideos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var rows []generated.ListLibraryVideosRow
-	var artists []generated.ListVideoArtistsRow
-	var playlists []generated.ListVideoPlaylistsRow
-	var opinions videoOpinions
+	c := newCollator()
+	var answer page[libraryVideo]
 	err := h.store.InReadTx(ctx, func(q *generated.Queries) error {
 		if filter.PlaylistID.Valid {
 			id, err := resolvePlaylist(ctx, q, "playlist", filter.PlaylistID.String, loosely)
@@ -177,32 +175,28 @@ func (h *Handlers) listVideos(w http.ResponseWriter, r *http.Request) {
 			}
 			filter.PlaylistID.String = id
 		}
-		var err error
-		if rows, err = q.ListLibraryVideos(ctx, filter); err != nil {
+		rows, err := q.ListLibraryVideos(ctx, filter)
+		if err != nil {
 			return err
 		}
-		if artists, err = q.ListVideoArtists(ctx); err != nil {
+		opinions, err := readOpinions(ctx, q, sql.NullString{})
+		if err != nil {
 			return err
 		}
-		if opinions, err = readOpinions(ctx, q, sql.NullString{}); err != nil {
-			return err
+		// The artist filter alone needs artists before the page is chosen.
+		var artistsOf map[string][]string
+		if artist != "" {
+			artists, err := q.ListVideoArtists(ctx)
+			if err != nil {
+				return err
+			}
+			artistsOf = groupArtists(artists, c)
 		}
-		playlists, err = q.ListVideoPlaylists(ctx)
-		return err
-	})
-	if err != nil {
-		h.writeListError(w, r, err)
-		return
-	}
 
-	c := newCollator()
-	artistsOf := groupArtists(artists, c)
-	playlistsOf := groupPlaylists(playlists, c)
-	matcher := search.New(language.Und, search.Loose)
-	videos := make([]libraryVideo, 0, len(rows))
-	for _, row := range rows {
-		v := libraryVideo{
-			videoSummary: videoSummary{
+		matcher := search.New(language.Und, search.Loose)
+		videos := make([]libraryVideo, 0, len(rows))
+		for _, row := range rows {
+			v := libraryVideo{videoSummary: videoSummary{
 				ID:              row.VideoID,
 				Title:           row.Title,
 				ChannelTitle:    row.ChannelTitle,
@@ -210,38 +204,98 @@ func (h *Handlers) listVideos(w http.ResponseWriter, r *http.Request) {
 				UploadDate:      nullableText(row.UploadDate),
 				EnrichedTs:      nullableText(row.EnrichedTs),
 				TrackCount:      row.TrackCount,
-			},
-			Artists:   orEmpty(artistsOf[row.VideoID]),
-			Playlists: orEmpty(playlistsOf[row.VideoID]),
+			}}
+			opinions.fill(&v)
+			if artist != "" && !slices.ContainsFunc(artistsOf[row.VideoID], func(a string) bool { return contains(matcher, a, artist) }) {
+				continue
+			}
+			if rated != "" && !opinions.rated(v, rated) {
+				continue
+			}
+			if tag != "" && !slices.Contains(v.Tags, tag) {
+				continue
+			}
+			if text != "" && !contains(matcher, opinions.messages[row.VideoID], text) {
+				continue
+			}
+			videos = append(videos, v)
 		}
-		opinions.fill(&v)
-		if artist != "" && !slices.ContainsFunc(v.Artists, func(a string) bool { return contains(matcher, a, artist) }) {
-			continue
-		}
-		if rated != "" && !opinions.rated(v, rated) {
-			continue
-		}
-		if tag != "" && !slices.Contains(v.Tags, tag) {
-			continue
-		}
-		if text != "" && !contains(matcher, opinions.messages[row.VideoID], text) {
-			continue
-		}
-		videos = append(videos, v)
-	}
 
-	if order.compare == nil {
-		rand.Shuffle(len(videos), func(i, j int) { videos[i], videos[j] = videos[j], videos[i] })
-		wire.JSON(w, http.StatusOK, page[libraryVideo]{Data: videos[:min(int64(len(videos)), limit)], HasMore: false})
+		if order.compare == nil {
+			rand.Shuffle(len(videos), func(i, j int) { videos[i], videos[j] = videos[j], videos[i] })
+			answer = page[libraryVideo]{Data: videos[:min(int64(len(videos)), limit)], HasMore: false}
+		} else {
+			slices.SortFunc(videos, func(a, b libraryVideo) int {
+				return cmp.Or(order.compare(&a, &b), c.compare(a.Title, b.Title), cmp.Compare(a.ID, b.ID))
+			})
+			if answer, ok = pageAfter(w, videos, func(v libraryVideo) string { return v.ID }, after, limit); !ok {
+				return nil
+			}
+		}
+		return fillArtistsAndPlaylists(ctx, q, answer.Data, limit == everyRow && !filter.PlaylistID.Valid, artistsOf, c)
+	})
+	if err != nil {
+		h.writeListError(w, r, err)
 		return
 	}
-	slices.SortFunc(videos, func(a, b libraryVideo) int {
-		return cmp.Or(order.compare(&a, &b), c.compare(a.Title, b.Title), cmp.Compare(a.ID, b.ID))
-	})
-	answer, ok := pageAfter(w, videos, func(v libraryVideo) string { return v.ID }, after, limit)
 	if ok {
 		wire.JSON(w, http.StatusOK, answer)
 	}
+}
+
+// fillArtistsAndPlaylists sets the artists and the playlists of each of videos.
+// artistsOf is every video's artists where they were read already, and nil
+// where they were not. unbounded is an answer that may hold the whole library.
+// Its names are read for every video, because a statement binds a limited
+// number of ids. Any other answer's are read by its videos' ids.
+func fillArtistsAndPlaylists(ctx context.Context, q *generated.Queries, videos []libraryVideo, unbounded bool, artistsOf map[string][]string, c *collation) error {
+	ids := make([]string, len(videos))
+	for i := range videos {
+		ids[i] = videos[i].ID
+	}
+	if artistsOf == nil {
+		artists, err := readArtists(ctx, q, ids, unbounded)
+		if err != nil {
+			return err
+		}
+		artistsOf = groupArtists(artists, c)
+	}
+	playlists, err := readPlaylists(ctx, q, ids, unbounded)
+	if err != nil {
+		return err
+	}
+	playlistsOf := groupPlaylists(playlists, c)
+	for i := range videos {
+		videos[i].Artists = orEmpty(artistsOf[videos[i].ID])
+		videos[i].Playlists = orEmpty(playlistsOf[videos[i].ID])
+	}
+	return nil
+}
+
+// readArtists is the artists of the videos ids names, or of every video.
+func readArtists(ctx context.Context, q *generated.Queries, ids []string, every bool) ([]generated.ListVideoArtistsRow, error) {
+	if every {
+		return q.ListVideoArtists(ctx)
+	}
+	keyed, err := q.ListArtistsOfVideos(ctx, ids)
+	rows := make([]generated.ListVideoArtistsRow, len(keyed))
+	for i, row := range keyed {
+		rows[i] = generated.ListVideoArtistsRow(row)
+	}
+	return rows, err
+}
+
+// readPlaylists is the playlists holding the videos ids names, or every video.
+func readPlaylists(ctx context.Context, q *generated.Queries, ids []string, every bool) ([]generated.ListVideoPlaylistsRow, error) {
+	if every {
+		return q.ListVideoPlaylists(ctx)
+	}
+	keyed, err := q.ListPlaylistsOfVideos(ctx, ids)
+	rows := make([]generated.ListVideoPlaylistsRow, len(keyed))
+	for i, row := range keyed {
+		rows[i] = generated.ListVideoPlaylistsRow(row)
+	}
+	return rows, err
 }
 
 // resolveVideo is the id of the video ref names, by its id or loosely as

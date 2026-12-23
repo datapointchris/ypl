@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -115,6 +116,12 @@ func TestTheLibraryListsInTheOrderSortNames(t *testing.T) {
 	rest := decode[wirePage[wireLibraryVideo]](t, f.get("/api/v1/videos?sort=title&limit=2&starting_after=b"), http.StatusOK)
 	if got := append(videoIDs(first.Data), videoIDs(rest.Data)...); !slices.Equal(got, cases["title"]) || !first.HasMore || rest.HasMore {
 		t.Errorf("pages by title = %v then %v, more %v then %v, want %v over two pages", videoIDs(first.Data), videoIDs(rest.Data), first.HasMore, rest.HasMore, cases["title"])
+	}
+	// A page reads its names by its own videos, and the whole library reads
+	// every name.
+	whole := decode[wirePage[wireLibraryVideo]](t, f.get("/api/v1/videos?sort=title"), http.StatusOK)
+	if got := slices.Concat(first.Data, rest.Data); !reflect.DeepEqual(got, whole.Data) {
+		t.Errorf("two pages by title = %+v, want the videos of the whole library, %+v", got, whole.Data)
 	}
 	if draw := decode[wirePage[wireLibraryVideo]](t, f.get("/api/v1/videos?sort=random&limit=2"), http.StatusOK); len(draw.Data) != 2 || draw.HasMore {
 		t.Errorf("a random draw of 2 = %+v, want 2 videos and no next page", draw)

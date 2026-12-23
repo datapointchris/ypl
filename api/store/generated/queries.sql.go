@@ -1285,6 +1285,58 @@ func (q *Queries) ListArtistsOfVideo(ctx context.Context, videoID string) ([]Lis
 	return items, nil
 }
 
+const listArtistsOfVideos = `-- name: ListArtistsOfVideos :many
+SELECT
+    video_id,
+    artist,
+    CAST(count(*) AS INTEGER) AS appearances
+FROM tracks
+WHERE
+    video_id IN (/*SLICE:video_ids*/?)
+    AND artist IS NOT NULL AND artist != ''
+GROUP BY video_id, artist
+`
+
+type ListArtistsOfVideosRow struct {
+	VideoID     string
+	Artist      sql.NullString
+	Appearances int64
+}
+
+// The artists of the videos video_ids names, as ListVideoArtists lists them.
+func (q *Queries) ListArtistsOfVideos(ctx context.Context, videoIds []string) ([]ListArtistsOfVideosRow, error) {
+	query := listArtistsOfVideos
+	var queryParams []interface{}
+	if len(videoIds) > 0 {
+		for _, v := range videoIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:video_ids*/?", strings.Repeat(",?", len(videoIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:video_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListArtistsOfVideosRow
+	for rows.Next() {
+		var i ListArtistsOfVideosRow
+		if err := rows.Scan(&i.VideoID, &i.Artist, &i.Appearances); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBaseItems = `-- name: ListBaseItems :many
 SELECT
     item_id,
@@ -1928,6 +1980,57 @@ func (q *Queries) ListPlaylistsOfVideo(ctx context.Context, videoID string) ([]L
 	var items []ListPlaylistsOfVideoRow
 	for rows.Next() {
 		var i ListPlaylistsOfVideoRow
+		if err := rows.Scan(&i.VideoID, &i.PlaylistID, &i.Title); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlaylistsOfVideos = `-- name: ListPlaylistsOfVideos :many
+SELECT DISTINCT
+    pe.video_id,
+    p.playlist_id,
+    p.title
+FROM playlist_entries AS pe
+INNER JOIN playlists AS p ON pe.playlist_id = p.playlist_id
+WHERE pe.video_id IN (/*SLICE:video_ids*/?)
+`
+
+type ListPlaylistsOfVideosRow struct {
+	VideoID    string
+	PlaylistID string
+	Title      string
+}
+
+// Every playlist holding each of the videos video_ids names, as
+// ListVideoPlaylists lists them.
+func (q *Queries) ListPlaylistsOfVideos(ctx context.Context, videoIds []string) ([]ListPlaylistsOfVideosRow, error) {
+	query := listPlaylistsOfVideos
+	var queryParams []interface{}
+	if len(videoIds) > 0 {
+		for _, v := range videoIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:video_ids*/?", strings.Repeat(",?", len(videoIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:video_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPlaylistsOfVideosRow
+	for rows.Next() {
+		var i ListPlaylistsOfVideosRow
 		if err := rows.Scan(&i.VideoID, &i.PlaylistID, &i.Title); err != nil {
 			return nil, err
 		}
