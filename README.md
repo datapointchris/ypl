@@ -166,8 +166,10 @@ one, `ypl play` takes a turn at the server's door, so this machine's reads and t
 come close together. A wait for the door is said on the terminal. While YouTube's refusal has
 paused the door, the first video waits for it to open. A pause that begins once playback is under
 way stops mpv, and `ypl play` says why and exits 1. A resolve that YouTube refuses is reported to
-the server, so its own reads pause too. Where the server cannot be reached, each video plays
-without a turn, and the terminal says so.
+the server, so its own reads pause too.
+
+`ypl play` needs the server for its list of videos, and fails without it. Once it has the list, each
+video plays without a turn wherever the server cannot be reached, and the terminal says so.
 
 `ypl play` records what it plays. It reads mpv's socket while the player runs. Once a mix has played
 long enough, which `ypl play --help` gives, it tells the server while mpv is still playing. Only

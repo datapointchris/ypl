@@ -34,8 +34,9 @@ func (a *app) playCommand() *cobra.Command {
 			"Each video is streamed by the yt-dlp on this machine, once the server's door\n" +
 			"gives it a turn, so its reads and the server's own never come close together.\n" +
 			"While the door is paused, playback waits for it to open before it starts, and\n" +
-			"stops where the pause begins after it started. Where the server cannot be\n" +
-			"reached, videos play without a turn.",
+			"stops where the pause begins after it started. The list of videos comes from\n" +
+			"the server, so nothing plays without it. Where the server cannot be reached\n" +
+			"after that, videos play without a turn.",
 		Example: "  ypl play sunday-morning             the whole playlist, in its order\n" +
 			"  ypl play                            what you have heard least lately\n" +
 			"  ypl play sunday-morning --audio     no video window\n" +

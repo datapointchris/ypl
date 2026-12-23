@@ -163,7 +163,9 @@ supported configuration and starts without one. The server looks for yt-dlp at s
 `YPL_ENRICH_PACE` says, and the history, video-read, run and lease routes answer 503 when it found
 none. `ypl play` reads that 503 from a lease as a server with no door, and plays without one. It
 reads a 404 the same way, since a server older than the lease route has no door to lease either.
-So does a server it cannot reach, and one that answers neither a turn nor the door's own refusal.
+It also plays without a turn when the server cannot be reached for one, or answers neither a turn
+nor the door's own refusal. That covers a server lost after `ypl play` has read its list of videos.
+It fails before mpv starts when the server cannot give it that list.
 
 ## Classifying another program's prose is the fragile part
 
