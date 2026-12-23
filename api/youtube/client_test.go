@@ -38,6 +38,9 @@ func (g *fakeGoogle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"interval":         1,
 		})
 	case "/token":
+		if got := r.PostForm.Get("device_code"); got != "device-code" {
+			g.t.Errorf("token request sent device code %q", got)
+		}
 		response := map[string]any{"access_token": "access", "expires_in": 3599, "scope": g.scope, "token_type": "Bearer"}
 		if g.refreshToken != "" {
 			response["refresh_token"] = g.refreshToken
