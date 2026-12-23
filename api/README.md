@@ -51,7 +51,7 @@ The sync works in passes, and each pass works through a queue of jobs, earliest 
 The server makes a full pass as it starts, syncing every playlist whatever its count. It then
 ticks every `YPL_SYNC_INTERVAL`, 5 minutes when unset and at least a minute, give or take a fifth at
 random, and each tick queues the probe, the sweep, every unfinished push, and hourly the lengths.
-An edit wakes a pass at once, and a push made for anything else stops at its next write when one
+It leaves out a push that waits on a write YouTube refused that Pacific day. An edit wakes a pass at once, and a push made for anything else stops at its next write when one
 arrives, so the edit goes next and a later tick carries on. Syncing a playlist reads its items at a
 unit a page, merges YouTube's order of it into the server's, and pushes the server's order back,
 one write at a time.
@@ -80,7 +80,8 @@ so a push that stopped for the day comes back, and an unfinished push is not eve
 quota has room for one of its writes. A push stops at a write that YouTube refuses or does not
 answer, which a later pass accounts for. A video YouTube refuses to add leaves the server's order.
 A write YouTube refuses for another reason is not sent again that Pacific day unless the playlist
-changes, and each pass it waits is recorded as partly synced. A playlist YouTube orders itself,
+changes. While it waits, a pass that syncs the playlist, as the sweep does, is recorded as partly
+synced. A pass that does not sync it records nothing of the wait. A playlist YouTube orders itself,
 which refuses a write naming a position, takes YouTube's order at each merge and is added to at its
 end, until an edit of its order tries positions again. A playlist whose items were written less
 than a minute before a pass read them is left for a later pass, and an edit's push waiting on that

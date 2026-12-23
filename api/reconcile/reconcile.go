@@ -196,8 +196,9 @@ func (r *Runner) Run(ctx context.Context) (Report, error) {
 }
 
 // Tick makes the pass the worker makes each interval: the probe, the sweep of
-// the playlist read longest ago, every push that stopped before it finished,
-// and, once lengthsEvery has passed, the lengths of new videos.
+// the playlist read longest ago, every push that stopped before it finished
+// and is not held, and, once lengthsEvery has passed, the lengths of new
+// videos.
 func (r *Runner) Tick(ctx context.Context) (Report, error) {
 	jobs := []Job{{Kind: KindProbe, Priority: PriorityChanged}}
 	if now := r.now(); !now.Before(r.lengthsDue) {
