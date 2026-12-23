@@ -267,9 +267,17 @@ func (h *Handlers) listRatings(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		tagRows, err := readRatingTags(ctx, q, params.VideoID)
+		ids := make([]string, len(rows))
+		for i, row := range rows {
+			ids[i] = row.RatingID
+		}
+		keyed, err := q.ListTagsOfRatings(ctx, ids)
 		if err != nil {
 			return err
+		}
+		tagRows := make([]generated.ListRatingTagsRow, len(keyed))
+		for i, row := range keyed {
+			tagRows[i] = generated.ListRatingTagsRow(row)
 		}
 		tags := tagsByRating(tagRows)
 		for _, row := range rows {

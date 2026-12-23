@@ -2599,6 +2599,56 @@ func (q *Queries) ListTagCounts(ctx context.Context) ([]ListTagCountsRow, error)
 	return items, nil
 }
 
+const listTagsOfRatings = `-- name: ListTagsOfRatings :many
+SELECT
+    rt.rating_id,
+    r.video_id,
+    rt.tag
+FROM rating_tags AS rt
+INNER JOIN ratings AS r ON rt.rating_id = r.rating_id
+WHERE rt.rating_id IN (/*SLICE:rating_ids*/?)
+`
+
+type ListTagsOfRatingsRow struct {
+	RatingID string
+	VideoID  string
+	Tag      string
+}
+
+// The tags of the ratings rating_ids names, in no order.
+func (q *Queries) ListTagsOfRatings(ctx context.Context, ratingIds []string) ([]ListTagsOfRatingsRow, error) {
+	query := listTagsOfRatings
+	var queryParams []interface{}
+	if len(ratingIds) > 0 {
+		for _, v := range ratingIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:rating_ids*/?", strings.Repeat(",?", len(ratingIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:rating_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTagsOfRatingsRow
+	for rows.Next() {
+		var i ListTagsOfRatingsRow
+		if err := rows.Scan(&i.RatingID, &i.VideoID, &i.Tag); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTrackTexts = `-- name: ListTrackTexts :many
 SELECT
     track_id,

@@ -1097,6 +1097,16 @@ FROM rating_tags AS rt
 INNER JOIN ratings AS r ON rt.rating_id = r.rating_id
 WHERE r.video_id = ?;
 
+-- name: ListTagsOfRatings :many
+-- The tags of the ratings rating_ids names, in no order.
+SELECT
+    rt.rating_id,
+    r.video_id,
+    rt.tag
+FROM rating_tags AS rt
+INNER JOIN ratings AS r ON rt.rating_id = r.rating_id
+WHERE rt.rating_id IN (sqlc.slice(rating_ids));
+
 -- name: ListRatingIDsEndingWith :many
 -- The ids of the ratings whose id ends with tail, a rating's whole id included.
 SELECT rating_id FROM ratings
