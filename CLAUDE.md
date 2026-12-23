@@ -30,8 +30,8 @@ The CLI, on every workstation:
 | Door | Package | Reaches | Costs |
 | --- | --- | --- | --- |
 | The ypl server | `cli/internal/api`; `goclilogin` for the metadata | The configured server at `api`, over HTTPS or the HTTP that `api` names. The API gets a bearer token, and the `TRACEPARENT`, `TRACESTATE` and `BAGGAGE` that the CLI was handed. The RFC 9728 metadata gets none of them, during `ypl auth login <url>` and for an `--api` other than the file's | Nothing |
-| The identity provider | `goclilogin` | The configured issuer, for discovery and the device grant, or the client-credentials grant where `YPL_CLIENT_SECRET` is set | Nothing, and it is reached on every command |
-| A token command | `goclilogin` | The argv the config file's `token_command` names, once its last token has expired, in place of the identity provider | A subprocess |
+| The identity provider | `goclilogin` | The configured issuer, for discovery and the device grant, or the client-credentials grant where `YPL_CLIENT_SECRET` is set. A person's machine reaches it at login, and to refresh an access token that has expired. A service stores no token, so it reaches it on each run that needs one | Nothing |
+| A token command | `goclilogin` | The argv the config file's `token_command` names, in place of the identity provider, on each run that needs a token. No token is stored, and a run asks again only once its own has expired | A subprocess |
 | This machine's keychain | `goclilogin` | The OS keychain, or a mode-600 file where there is none | The refresh token lives there |
 | A browser | `pkg/browser` | Whatever `xdg-open` or `open` resolves to, once, during `ypl auth login` | A subprocess |
 | An editor | `cli/internal/editbuffer` | Whatever `$VISUAL` or `$EDITOR` names, holding the terminal, during `ypl playlists edit` | A subprocess, and the terminal until it exits |

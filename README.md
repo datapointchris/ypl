@@ -340,8 +340,9 @@ that token with 403. `ypl auth login` and `ypl auth logout` refuse in that mode.
 
 A workload whose broker hands it short-lived tokens holds no secret instead. Its config file names
 the broker's command as `token_command`, an argv such as `["broker", "token", "ypl"]`, and needs
-only `api` beside it. ypl runs the command whenever its last token has expired, and sends the
-`access_token` it prints (RFC 6749 § 5.1). Login and logout refuse, and a 401 names the command
+only `api` beside it. ypl stores no token here, so each run that needs one runs the command and
+sends the `access_token` it prints (RFC 6749 § 5.1). A run that outlasts its token runs the command
+again. Login and logout refuse, and a 401 names the command
 rather than a login. A file setting `token_command` while `YPL_CLIENT_SECRET` is set is refused.
 
 `ypl auth status --json` names the credential it checked in `type`: `authorized_user` for a person's
