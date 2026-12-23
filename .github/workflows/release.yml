@@ -253,6 +253,14 @@ jobs:
           echo "Releasing ${next} (previous: ${previous:-none})"
           echo "tag=${next}" >>"$GITHUB_OUTPUT"
 
+      # Where no version is due, the job that publishes one is skipped, so this
+      # job says so. That job says what became of a version.
+      - name: Say what the release did
+        if: steps.resolve.outputs.tag == ''
+        run: |
+          echo "release-outcome: nothing to release"
+          echo "::notice::release-outcome: nothing to release"
+
   build:
     name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
     needs: version
@@ -374,3 +382,19 @@ jobs:
           target_commitish: ${{ github.sha }}
           files: dist/*
           body_path: release-notes.md
+
+      # A program waiting on this commit finds the job by this step's name, and
+      # reads the plain line from its log. A person reads the notice on the
+      # run's page. The name and the prefix stay as they are, because those
+      # readers match them.
+      - name: Say what the release did
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          SUPERSEDED: ${{ steps.tip.outputs.superseded }}
+        run: |
+          outcome="published ${TAG}"
+          if [ "$SUPERSEDED" = true ]; then
+            outcome="left to a newer push"
+          fi
+          echo "release-outcome: ${outcome}"
+          echo "::notice::release-outcome: ${outcome}"
