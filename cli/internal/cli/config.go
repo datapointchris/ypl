@@ -31,6 +31,7 @@ func newConfigShowCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "show",
 		Short: "Show each setting and where it came from",
+		Long:  "Exits 1 when the config file lacks a value, after writing the settings it has.",
 		Example: "  ypl config show         each setting, and whether the file or a flag set it\n" +
 			"  ypl config show --json  the same, for a script",
 		Args: cobra.NoArgs,
