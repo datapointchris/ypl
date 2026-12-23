@@ -11,8 +11,8 @@ on:
     - cron: '17 9 * * *'
   workflow_dispatch:
 
-# Scoped per job rather than here: validate only reads, and it is the job that
-# runs the most third-party code.
+# The default for every job. contents: write is granted only on the jobs that
+# need it, because validate runs the most third-party code.
 permissions:
   contents: read
 
