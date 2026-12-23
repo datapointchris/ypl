@@ -41,8 +41,8 @@ func (c Class) String() string {
 
 const (
 	// FailingPause is how long the door opens to nothing after reads of
-	// MaxFailuresInARow different subjects failed in a row, whatever they
-	// failed with. A refusal worded in a way this package does not recognize
+	// MaxFailuresInARow different subjects failed in a row, as counts tells a
+	// failure from an answer. A refusal worded in a way this package does not recognize
 	// would otherwise be read into again and again. A subject failing again
 	// adds nothing, so one caller asking for one unreadable video again and
 	// again does not pause every other caller.

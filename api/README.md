@@ -142,13 +142,13 @@ When YouTube refuses a read for its rate limit, the door makes no read of any ki
 the next pass records the refusal. One read then tests YouTube. Where YouTube refuses that read too,
 or any other within a day of the pause's end, the next pause is 4 hours, then 8, then 24 each time.
 A day with no pause begins again at an hour. YouTube's bot check pauses the door for 24 hours at
-once. The door also pauses every read for an hour once
-reads of 3 different videos fail in a row, whatever they failed with, since only a refusal worded
-the way `api/ytdlp` spells it is recognized as one. A video failing again adds nothing, so a caller
-asking for one unreadable video again and again pauses nobody else. A person's runs of `yt-dlp`
-count apart, as the run route below says. YouTube's answer that a video is
-a premiere or a live stream still to come is no failure, and that read answers 409
-`video_not_started`. The store keeps each pause, so a server that restarts takes it up again. While a
+once. The door also pauses every read once reads of several different videos fail in a row, since
+only a refusal worded the way `api/ytdlp` spells it is recognized as one. `MaxFailuresInARow` there
+is how many, and `FailingPause` how long. A video failing again adds nothing, so a caller asking for
+one video again and again pauses nobody else. A person's runs of `yt-dlp` count apart, as the run
+route below says. A read that YouTube answers clears the count. So does its refusal of one video,
+such as a private or removed one. YouTube's answer that a video is a premiere or a live stream
+still to come clears it too, and that read answers 409 `video_not_started`. The store keeps each pause, so a server that restarts takes it up again. While a
 pause holds, a read answers 503 `youtube_reads_paused` with a `Retry-After` of the seconds until it
 ends, and so does the read YouTube refused. `GET /api/v1/status` answers the pause's end and its
 cause under `youtube_reads`.

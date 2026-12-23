@@ -173,8 +173,10 @@ turns a pause into a block, so a rate limit is looked for first and a bare "Vide
 read as neither — YouTube words its rate limit beginning with that sentence.
 
 The marker lists are a judgment about wording nobody here controls, so nothing is allowed to
-depend on them alone. The door in `api/ytdlp` stops every read for an hour after three reads fail
-in a row whatever they failed with, which holds however YouTube words the next refusal.
+depend on them alone. The door in `api/ytdlp` pauses every read for `FailingPause` once reads of
+`MaxFailuresInARow` different videos fail in a row. A refusal that no marker recognizes counts as
+such a failure, so the pause comes however YouTube words it. The count is cleared by a read that
+YouTube answers, and by a refusal that the markers recognize as about that one video.
 
 ## A verdict about a video always has a way out
 
