@@ -133,11 +133,16 @@ was read from, and the store derives every track's artist and title from that li
 it opens, so a parser that learns a shape of line corrects the tracks read before it.
 
 A line says which of its two sides is the artist only by where it puts it, and some tracklists put
-the title first. So a tracklist is read the other way round when at least 4 of its titles name an
-artist another tracklist credits, and at least twice as many as its artists do. A line in such a
-tracklist whose artist is a known one and whose title is not stays as written. The store judges
-every tracklist that way whenever it opens and whenever a read stores one, the clearest first, so
-each exchange counts toward the next.
+the title first. So the store reads a whole tracklist the other way round on either of two kinds of
+evidence. The first is in the tracklist itself: enough of its artists end in a mix note such as
+"(Original Mix)", which people write about a recording rather than a performer. The second is in
+the others: enough of its titles name an artist that another tracklist credits. Either has to
+outweigh the same evidence for the order as written. `MinimumAnnotatedArtists` and
+`MinimumTitleFirst` in `api/tracklist` hold how many is enough, and `Orient` there gives the whole
+rule. In such a tracklist, a line stays as written when its artist is a known one and its title is
+not, unless that artist ends in a mix note. The store judges every tracklist whenever it opens and
+whenever a read stores one. It takes the first kind before the second and the clearest list first,
+so each exchange counts toward the next.
 
 When YouTube refuses a read for its rate limit, the door makes no read of any kind for an hour, and
 the next pass records the refusal. One read then tests YouTube. Where YouTube refuses that read too,
