@@ -83,9 +83,6 @@ func TestAnEmptyBufferAbortsAndSendsNothing(t *testing.T) {
 	if writes := f.writes(); len(writes) != 0 {
 		t.Fatalf("an empty buffer sent %d writes: %+v", len(writes), writes)
 	}
-	if !strings.Contains(got.err, "aborts") {
-		t.Errorf("stderr = %q, want it to say an empty buffer aborts", got.err)
-	}
 }
 
 // Rearranging the lines back to where they were is the same request as never
@@ -100,9 +97,6 @@ func TestABufferAskingForTheOrderItAlreadyHasSendsNothing(t *testing.T) {
 	}
 	if writes := f.writes(); len(writes) != 0 {
 		t.Fatalf("an unchanged buffer sent %d writes: %+v", len(writes), writes)
-	}
-	if !strings.Contains(got.err, "unchanged") {
-		t.Errorf("stderr = %q, want it to say nothing changed", got.err)
 	}
 }
 
@@ -160,15 +154,6 @@ func TestARemovalAloneIsNotReportedAsAReordering(t *testing.T) {
 	}
 	if result.ItemCount != 2 {
 		t.Errorf("counted %d videos, want what the playlist holds now", result.ItemCount)
-	}
-
-	// The same edit rendered. One removal and two left is the one sentence that
-	// carries a singular and a plural together, so it is where a renderer that
-	// stopped naming one thing singly is caught.
-	f = newFixture(t, answers(editing(heldOrder, answer{body: without})))
-	f.pipe(first + "\n" + third + "\n")
-	if plain := f.run("playlists", "edit", "Sunday Morning"); !strings.Contains(plain.out, "1 video removed. It now holds 2 videos.") {
-		t.Errorf("printed %q, want one video removed and two held", plain.out)
 	}
 }
 

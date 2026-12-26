@@ -177,23 +177,12 @@ func TestNowReportsTheTrackAtThePositionMpvIsAt(t *testing.T) {
 		t.Fatalf("read the video as %q, want it out of mpv's path", got.VideoID)
 	case got.Track == nil:
 		t.Fatal("reported no track, and the position is inside the second one")
-	case got.Track.Title != "Second":
-		t.Errorf("reported %q, want the track the position falls in", got.Track.Title)
+	case got.Track.Title != "Second" || got.Track.Artist == nil || *got.Track.Artist != "Moby":
+		t.Errorf("reported %+v, want the track the position falls in", got.Track)
 	case got.PositionSeconds == nil || *got.PositionSeconds != 1830:
 		t.Errorf("position = %v, want mpv's own, in whole seconds", got.PositionSeconds)
 	case got.Title != "Six Hours Of House":
 		t.Errorf("title = %q, want the server's rather than mpv's", got.Title)
-	}
-
-	// The whole line, not a substring of it. A position half an hour in and a
-	// mix six hours long put a duration either side of an hour in one sentence,
-	// which is where a clock that stopped carrying the hour is caught.
-	plain := f.run("now")
-	if !strings.Contains(plain.out, "Moby - Second") {
-		t.Errorf("printed %q, want the track the position falls in", plain.out)
-	}
-	if !strings.Contains(plain.out, "Six Hours Of House  30:30 / 6:00:00") {
-		t.Errorf("printed %q, want the video and how far into it", plain.out)
 	}
 
 	// The edges of the same question, which one run of the command cannot

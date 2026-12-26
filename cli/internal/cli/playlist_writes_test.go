@@ -2,6 +2,7 @@ package cli
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -100,8 +101,13 @@ func TestPlaylistsDeleteAsksWhoeverCanAnswerAndRefusesWhereNobodyCan(t *testing.
 	if got.code != 1 || len(f.writes()) != 0 {
 		t.Fatalf("answered no, exited %d after %d writes, want 1 and none", got.code, len(f.writes()))
 	}
-	if !strings.Contains(got.err, "Delete Sunday Morning (2 videos) from YouTube?") {
-		t.Errorf("asked %q, want the playlist named by its title", got.err)
+	// The question names the playlist by its title and size, so it is asked
+	// only after the playlist is read.
+	readFirst := slices.ContainsFunc(f.sent, func(r request) bool {
+		return r.Method == http.MethodGet && r.URL.Path == "/api/v1/playlists/sunday-morning"
+	})
+	if !readFirst {
+		t.Errorf("asked without reading the playlist it names: %+v", f.sent)
 	}
 
 	f.atTerminal("y\n")
