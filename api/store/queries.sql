@@ -384,9 +384,24 @@ FROM base_items
 WHERE playlist_id = ?
 ORDER BY position;
 
--- name: DeleteBaseItems :exec
+-- name: DeleteBaseSpan :exec
+-- Deletes a playlist's base items from from_position up to, and not
+-- including, to_position.
 DELETE FROM base_items
-WHERE playlist_id = ?;
+WHERE playlist_id = sqlc.arg(playlist_id) AND position >= sqlc.arg(from_position) AND position < sqlc.arg(to_position);
+
+-- name: ParkBaseTail :exec
+-- Moves a playlist's base items from from_position on to negative positions,
+-- each its own, in reverse order. SQLite checks UNIQUE (playlist_id, position)
+-- row by row, so shifting the items in place could collide midway.
+UPDATE base_items SET position = -1 - position
+WHERE playlist_id = sqlc.arg(playlist_id) AND position >= sqlc.arg(from_position);
+
+-- name: PlaceParkedBaseTail :exec
+-- Moves the base items ParkBaseTail parked back to their positions, each moved
+-- by shift.
+UPDATE base_items SET position = CAST(sqlc.arg(shift) AS INTEGER) - 1 - position
+WHERE playlist_id = sqlc.arg(playlist_id) AND position < 0;
 
 -- name: InsertBaseItem :exec
 INSERT INTO base_items (item_id, playlist_id, position, video_id, is_placed)

@@ -184,17 +184,21 @@ func TestReplaceOrderCountsAChangeToTheOrderOfTheVideos(t *testing.T) {
 	}
 }
 
-func TestReplaceBaseReplacesTheWholeBase(t *testing.T) {
+// Each step is what a push write or a read leaves: every position rewritten
+// with an item moving, an insert and then a delete in the middle beside rows
+// that stay, and a shorter base.
+func TestReplaceBaseLeavesTheBaseItWasGiven(t *testing.T) {
 	st := withPlaylist(t)
 	ctx := context.Background()
-	for _, items := range [][]BaseItem{{{ItemID: "i1", VideoID: "a"}, {ItemID: "i2", VideoID: "b"}}, {{ItemID: "i2", VideoID: "b", Placed: true}, {ItemID: "i3", VideoID: "a"}}} {
+	i1, i2, i3, i4 := BaseItem{ItemID: "i1", VideoID: "a"}, BaseItem{ItemID: "i2", VideoID: "b"}, BaseItem{ItemID: "i3", VideoID: "a"}, BaseItem{ItemID: "i4", VideoID: "c", Placed: true}
+	placed2 := BaseItem{ItemID: "i2", VideoID: "b", Placed: true}
+	for _, items := range [][]BaseItem{{i1, i2}, {placed2, i3}, {placed2, i4, i3}, {placed2, i3}, {i3}} {
 		if err := st.InTx(ctx, func(tx *Tx) error { return tx.ReplaceBase(ctx, "PLA", items) }); err != nil {
 			t.Fatalf("replace the base with %v: %v", items, err)
 		}
-	}
-	got, err := Base(ctx, st.Queries, "PLA")
-	if want := []BaseItem{{ItemID: "i2", VideoID: "b", Placed: true}, {ItemID: "i3", VideoID: "a"}}; err != nil || !slices.Equal(got, want) {
-		t.Fatalf("base = %v, %v, want %v", got, err, want)
+		if got, err := Base(ctx, st.Queries, "PLA"); err != nil || !slices.Equal(got, items) {
+			t.Fatalf("base = %v, %v, want %v", got, err, items)
+		}
 	}
 }
 

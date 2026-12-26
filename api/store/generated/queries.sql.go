@@ -197,13 +197,21 @@ func (q *Queries) CountVideos(ctx context.Context) (int64, error) {
 	return count, err
 }
 
-const deleteBaseItems = `-- name: DeleteBaseItems :exec
+const deleteBaseSpan = `-- name: DeleteBaseSpan :exec
 DELETE FROM base_items
-WHERE playlist_id = ?
+WHERE playlist_id = ?1 AND position >= ?2 AND position < ?3
 `
 
-func (q *Queries) DeleteBaseItems(ctx context.Context, playlistID string) error {
-	_, err := q.db.ExecContext(ctx, deleteBaseItems, playlistID)
+type DeleteBaseSpanParams struct {
+	PlaylistID   string
+	FromPosition int64
+	ToPosition   int64
+}
+
+// Deletes a playlist's base items from from_position up to, and not
+// including, to_position.
+func (q *Queries) DeleteBaseSpan(ctx context.Context, arg DeleteBaseSpanParams) error {
+	_, err := q.db.ExecContext(ctx, deleteBaseSpan, arg.PlaylistID, arg.FromPosition, arg.ToPosition)
 	return err
 }
 
@@ -3165,6 +3173,41 @@ func (q *Queries) ListVideosWithoutLength(ctx context.Context, maxRows int64) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const parkBaseTail = `-- name: ParkBaseTail :exec
+UPDATE base_items SET position = -1 - position
+WHERE playlist_id = ?1 AND position >= ?2
+`
+
+type ParkBaseTailParams struct {
+	PlaylistID   string
+	FromPosition int64
+}
+
+// Moves a playlist's base items from from_position on to negative positions,
+// each its own, in reverse order. SQLite checks UNIQUE (playlist_id, position)
+// row by row, so shifting the items in place could collide midway.
+func (q *Queries) ParkBaseTail(ctx context.Context, arg ParkBaseTailParams) error {
+	_, err := q.db.ExecContext(ctx, parkBaseTail, arg.PlaylistID, arg.FromPosition)
+	return err
+}
+
+const placeParkedBaseTail = `-- name: PlaceParkedBaseTail :exec
+UPDATE base_items SET position = CAST(?1 AS INTEGER) - 1 - position
+WHERE playlist_id = ?2 AND position < 0
+`
+
+type PlaceParkedBaseTailParams struct {
+	Shift      int64
+	PlaylistID string
+}
+
+// Moves the base items ParkBaseTail parked back to their positions, each moved
+// by shift.
+func (q *Queries) PlaceParkedBaseTail(ctx context.Context, arg PlaceParkedBaseTailParams) error {
+	_, err := q.db.ExecContext(ctx, placeParkedBaseTail, arg.Shift, arg.PlaylistID)
+	return err
 }
 
 const recordVideoReadStarted = `-- name: RecordVideoReadStarted :exec

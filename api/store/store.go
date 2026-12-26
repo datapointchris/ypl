@@ -463,6 +463,11 @@ func (tx *Tx) ReplaceOrder(ctx context.Context, playlistID string, revision int6
 // ReplaceBase sets the base of the playlist playlistID to items, in order. A
 // change to the items or their order releases the push write YouTube refused,
 // since the push plans again from it.
+//
+// It rewrites only the span between the rows that items shares with the stored
+// base at its start and at its end. The rows after that span move by one
+// statement pair, so a push write's insert or delete costs about one row, and
+// not the whole playlist.
 func (tx *Tx) ReplaceBase(ctx context.Context, playlistID string, items []BaseItem) error {
 	stored, err := Base(ctx, tx.Queries, playlistID)
 	if err != nil {
@@ -471,14 +476,8 @@ func (tx *Tx) ReplaceBase(ctx context.Context, playlistID string, items []BaseIt
 	if slices.Equal(stored, items) {
 		return nil
 	}
-	if err := tx.DeleteBaseItems(ctx, playlistID); err != nil {
-		return fmt.Errorf("delete the base of %s: %w", playlistID, err)
-	}
-	for position, item := range items {
-		row := generated.InsertBaseItemParams{ItemID: item.ItemID, PlaylistID: playlistID, Position: int64(position), VideoID: item.VideoID, IsPlaced: item.Placed}
-		if err := tx.InsertBaseItem(ctx, row); err != nil {
-			return fmt.Errorf("insert base item %s at %d in %s: %w", item.ItemID, position, playlistID, err)
-		}
+	if err := tx.rewriteBaseSpan(ctx, playlistID, stored, items); err != nil {
+		return err
 	}
 	sameItem := func(a, b BaseItem) bool { return a.ItemID == b.ItemID && a.VideoID == b.VideoID }
 	if slices.EqualFunc(stored, items, sameItem) {
@@ -486,6 +485,52 @@ func (tx *Tx) ReplaceBase(ctx context.Context, playlistID string, items []BaseIt
 	}
 	if err := tx.SetRefusedWrite(ctx, generated.SetRefusedWriteParams{PlaylistID: playlistID}); err != nil {
 		return fmt.Errorf("release the refused write of %s: %w", playlistID, err)
+	}
+	return nil
+}
+
+// rewriteBaseSpan turns the stored base of playlistID into items. The rows the
+// two share at the start stay where they are. The rows they share at the end
+// keep their place in the list and move by the change in its length. Only the
+// rows between are deleted and inserted.
+//
+// The order of the steps keeps every statement clear of UNIQUE (playlist_id,
+// position) and of the item_id key. The span's rows are deleted first. The
+// shared end is then parked at negative positions and placed at its shifted
+// ones, which the span's new rows do not reach. An inserted item can match no
+// row left in place, because items holds each item once.
+func (tx *Tx) rewriteBaseSpan(ctx context.Context, playlistID string, stored, items []BaseItem) error {
+	shorter := min(len(stored), len(items))
+	start := 0
+	for start < shorter && stored[start] == items[start] {
+		start++
+	}
+	shared := 0
+	for start+shared < shorter && stored[len(stored)-1-shared] == items[len(items)-1-shared] {
+		shared++
+	}
+	storedEnd, itemsEnd := len(stored)-shared, len(items)-shared
+
+	if start < storedEnd {
+		span := generated.DeleteBaseSpanParams{PlaylistID: playlistID, FromPosition: int64(start), ToPosition: int64(storedEnd)}
+		if err := tx.DeleteBaseSpan(ctx, span); err != nil {
+			return fmt.Errorf("delete the base items at %d to %d in %s: %w", start, storedEnd, playlistID, err)
+		}
+	}
+	if shift := itemsEnd - storedEnd; shift != 0 && shared > 0 {
+		if err := tx.ParkBaseTail(ctx, generated.ParkBaseTailParams{PlaylistID: playlistID, FromPosition: int64(storedEnd)}); err != nil {
+			return fmt.Errorf("park the base items from %d in %s: %w", storedEnd, playlistID, err)
+		}
+		if err := tx.PlaceParkedBaseTail(ctx, generated.PlaceParkedBaseTailParams{Shift: int64(shift), PlaylistID: playlistID}); err != nil {
+			return fmt.Errorf("move the base items from %d in %s by %d: %w", storedEnd, playlistID, shift, err)
+		}
+	}
+	for position := start; position < itemsEnd; position++ {
+		item := items[position]
+		row := generated.InsertBaseItemParams{ItemID: item.ItemID, PlaylistID: playlistID, Position: int64(position), VideoID: item.VideoID, IsPlaced: item.Placed}
+		if err := tx.InsertBaseItem(ctx, row); err != nil {
+			return fmt.Errorf("insert base item %s at %d in %s: %w", item.ItemID, position, playlistID, err)
+		}
 	}
 	return nil
 }
