@@ -251,12 +251,9 @@ func (b Binary) passThrough(ctx context.Context, argv []string, floor int64) (ru
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	watch := &refusalWatch{stop: stop}
-	cmd := exec.CommandContext(runCtx, b.path, argv...)
-	cmd.Env = passedEnv()
-	cmd.Dir = made.FilesDir()
+	cmd := b.command(runCtx, made.FilesDir(), argv)
 	cmd.Stdout = stdout
 	cmd.Stderr = io.MultiWriter(stderr, watch)
-	cmd.WaitDelay = waitDelay
 	diskLow := make(chan error, 1)
 	var watching sync.WaitGroup
 	watching.Go(func() { watchDisk(runCtx, dir, floor, stop, diskLow) })

@@ -37,7 +37,7 @@ The CLI, on every workstation:
 | An editor | `cli/internal/editbuffer` | Whatever `$VISUAL` or `$EDITOR` names, holding the terminal, during `ypl playlists edit` | A subprocess, and the terminal until it exits |
 | mpv | `cli/internal/mpv` | mpv on `PATH`, holding the terminal, during `ypl play`; its IPC socket at `$XDG_STATE_HOME/ypl/mpv.sock` during `ypl play` itself and `ypl now`; and a SIGTERM from the stand-in once the server's door refuses a turn | A subprocess, the terminal until it exits, and whatever mpv itself reaches |
 | fzf | `cli/internal/fzf` | fzf on `PATH`, drawing on the terminal, during `ypl rate` with no video named | A subprocess, and the terminal until a mix is picked |
-| yt-dlp | `cli/internal/cli` | The first yt-dlp on `PATH` that is neither this binary nor a script running `ypl ytdlp`, started by the stand-in each time mpv resolves a stream during `ypl play` | A subprocess of mpv's, whatever yt-dlp itself reaches, and this machine's standing with YouTube |
+| yt-dlp | `cli/internal/cli/stream_lease.go` | The first yt-dlp on `PATH` that is neither this binary nor a script running `ypl ytdlp`, started by the stand-in each time mpv resolves a stream during `ypl play` | A subprocess of mpv's, whatever yt-dlp itself reaches, and this machine's standing with YouTube |
 | GitHub | `goselfupdate` | This repository's `cli/v*` releases and the commits between two of them, over HTTPS: for the update check that runs beside a command, daily by default, and for `ypl update`, which replaces this binary. A request carries the GitHub token from `GITHUB_TOKEN` or `GH_TOKEN`, or else from the command `GITHUB_TOKEN_COMMAND` names, `gh auth token` when unset. It carries none where these give none | GitHub's rate limit, and a subprocess where a command gives the token |
 
 mpv makes its own network requests, as yt-dlp does. What crosses to it is the watch URLs, the
@@ -67,7 +67,8 @@ mpv SIGTERM. A failed resolve would send mpv to open the watch URL itself and on
 the resolve goes ahead with no turn, as every resolve did before the door.
 
 In the server, only `api/ytdlp` starts a process, and anything that needs more of what yt-dlp
-knows extends that package rather than running the binary somewhere else. In the CLI, these start
+knows extends that package rather than running the binary somewhere else. Inside it, every read
+and run starts yt-dlp through `Binary.command`, which sets the passed environment and `WaitDelay`. In the CLI, these start
 one: `ypl auth login`, `ypl playlists edit`, `ypl play`, `ypl rate` and the stand-in. The
 libraries start more. Where the config file sets `token_command`, `goclilogin` runs it for any
 command that needs a token. On macOS, reading or writing the keychain runs the `security` tool.

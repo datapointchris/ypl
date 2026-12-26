@@ -108,16 +108,26 @@ func passedEnv() []string {
 	return env
 }
 
+// command is the one way this package starts yt-dlp: the binary with args in
+// dir, or the server's own directory where dir is empty, bounded by ctx. It
+// passes only passedEnv's environment, and sets waitDelay so a process yt-dlp
+// started cannot hold the output open past the bound. Each caller wires its own
+// streams and reads its own exit.
+func (b Binary) command(ctx context.Context, dir string, args []string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, b.path, args...)
+	cmd.Env = passedEnv()
+	cmd.Dir = dir
+	cmd.WaitDelay = waitDelay
+	return cmd
+}
+
 // run runs the binary with args in dir, or the server's own directory where dir
 // is empty, and returns what it wrote to stdout. A failure is refused's reading
 // of what it wrote to stderr, and ctx's error once ctx ended.
 func (b Binary) run(ctx context.Context, dir string, args []string, refused func(stderr string, exit error) error) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, b.path, args...)
-	cmd.Env = passedEnv()
-	cmd.Dir = dir
+	cmd := b.command(ctx, dir, args)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	cmd.WaitDelay = waitDelay
 	err := cmd.Run()
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
