@@ -3,7 +3,6 @@ package cli
 import (
 	"bufio"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -94,7 +93,7 @@ func isTerminal(in io.Reader) bool {
 // or "yes" approves, in any case; EOF and anything else decline. It is split
 // from confirm so the parsing stays testable on plain buffers.
 func readConfirmation(out io.Writer, in io.Reader, question string) (bool, error) {
-	_, _ = fmt.Fprintf(out, "%s [y/N] ", question)
+	printStripped(out, "%s [y/N] ", question)
 	line, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err

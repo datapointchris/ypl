@@ -9,6 +9,7 @@ require (
 	github.com/datapointchris/goclikit v0.7.0
 	github.com/datapointchris/goclilogin v0.12.1
 	github.com/datapointchris/goselfupdate v0.11.0
+	github.com/datapointchris/gotermboard v0.61.1
 	github.com/datapointchris/gotermstyle v0.7.1-0.20261222010403-c8720d4f6649
 	github.com/google/uuid v1.6.0
 	github.com/mattn/go-runewidth v0.0.31
@@ -37,7 +38,6 @@ require (
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/datapointchris/goapiauth v0.2.0 // indirect
-	github.com/datapointchris/gotermboard v0.61.1 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/erikgeiser/coninput v0.0.0-20211004153227-1c3628e74d0f // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect

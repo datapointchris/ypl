@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/datapointchris/goclikit"
+	"github.com/datapointchris/gotermboard/terminalcontrol"
 	"github.com/spf13/cobra"
 
 	"github.com/datapointchris/ypl/cli/internal/api"
@@ -47,7 +48,9 @@ func (a *app) transcriptCommand() *cobra.Command {
 			if asJSON {
 				return emitJSON(cmd.OutOrStdout(), transcript)
 			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), transcript.Text)
+			// The captions are text YouTube's uploader wrote, so they
+			// reach the terminal without its controls.
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), terminalcontrol.Strip(transcript.Text))
 			return err
 		},
 	}

@@ -284,7 +284,7 @@ func reportEdit(cmd *cobra.Command, result edited) {
 	// The total is its own sentence. Joined onto the changes it reads as one
 	// more of them, and "2 videos removed, 1 video" names three things that
 	// happened, one of which did not.
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s — %s. It now holds %s.\n",
+	printStripped(cmd.OutOrStdout(), "%s — %s. It now holds %s.\n",
 		result.Title, strings.Join(said, ", "), count(int64(result.ItemCount), "video"))
 	nothing(cmd, "The server is pushing it to YouTube now. `ypl server status` lists what is left to push.")
 }

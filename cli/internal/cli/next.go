@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
 
 	"github.com/datapointchris/ypl/cli/internal/api"
@@ -45,7 +43,7 @@ func (a *app) nextCommand() *cobra.Command {
 				}
 			} else {
 				for _, suggestion := range suggestions {
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", suggestion.Title, youtube.WatchURL(suggestion.ID))
+					printStripped(cmd.OutOrStdout(), "%s\t%s\n", suggestion.Title, youtube.WatchURL(suggestion.ID))
 				}
 			}
 			if len(suggestions) == 0 {

@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 
 	"github.com/spf13/cobra"
@@ -168,11 +167,11 @@ func trackName(track *api.Track) string {
 func printNow(cmd *cobra.Command, found nowPlaying) {
 	out := cmd.OutOrStdout()
 	if found.Track != nil {
-		_, _ = fmt.Fprintln(out, trackName(found.Track))
+		printStripped(out, "%s\n", trackName(found.Track))
 	}
-	_, _ = fmt.Fprintf(out, "%s  %s / %s\n", found.Title, clock(found.PositionSeconds), clock(found.DurationSeconds))
+	printStripped(out, "%s  %s / %s\n", found.Title, clock(found.PositionSeconds), clock(found.DurationSeconds))
 	if found.Channel != "" {
-		_, _ = fmt.Fprintln(out, found.Channel)
+		printStripped(out, "%s\n", found.Channel)
 	}
 	if found.Track == nil && found.VideoID != "" {
 		nothing(cmd, "No track for this position. `ypl videos show <video>` says whether its tracklist has been read.")

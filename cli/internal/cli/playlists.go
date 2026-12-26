@@ -121,9 +121,9 @@ func printPlaylists(out io.Writer, playlists []api.PlaylistSummary) {
 }
 
 func printPlaylist(out io.Writer, width int, playlist api.Playlist) {
-	_, _ = fmt.Fprintf(out, "%s  %s\n", playlist.Title, playlist.ID)
+	printStripped(out, "%s  %s\n", playlist.Title, playlist.ID)
 	if playlist.Description != "" {
-		_, _ = fmt.Fprintln(out, playlist.Description)
+		printStripped(out, "%s\n", playlist.Description)
 	}
 	_, _ = fmt.Fprintf(out, "%s, %d read for a tracklist, %d unavailable, %s\n\n",
 		count(playlist.ItemCount, "video"), playlist.EnrichedCount, playlist.UnavailableCount, playlist.Privacy)

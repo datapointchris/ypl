@@ -218,8 +218,8 @@ func firstArtists(artists []string) string {
 }
 
 func printVideo(out io.Writer, width int, video api.Video) {
-	_, _ = fmt.Fprintf(out, "%s  %s\n", video.Title, video.ID)
-	_, _ = fmt.Fprintf(out, "%s", video.ChannelTitle)
+	printStripped(out, "%s  %s\n", video.Title, video.ID)
+	printStripped(out, "%s", video.ChannelTitle)
 	if length := clock(video.DurationSeconds); length != "" {
 		_, _ = fmt.Fprintf(out, "  %s", length)
 	}
@@ -232,7 +232,7 @@ func printVideo(out io.Writer, width int, video api.Video) {
 		for i, playlist := range video.Playlists {
 			titles[i] = playlist.Title
 		}
-		_, _ = fmt.Fprintf(out, "In %s\n", strings.Join(titles, ", "))
+		printStripped(out, "In %s\n", strings.Join(titles, ", "))
 	}
 	if len(video.Ratings) > 0 {
 		_, _ = fmt.Fprintln(out, "\nRatings, newest first")

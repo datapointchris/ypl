@@ -148,21 +148,21 @@ func printStatus(out io.Writer, status api.Status, now time.Time) {
 			count(library.EnrichedVideos, "video"), library.UnavailableVideos)
 	}
 	_, _ = fmt.Fprintf(out, "%s\n", backlog(status))
-	_, _ = fmt.Fprintf(out, "%s\n\n", sessionLine(status.YouTubeSession))
+	printStripped(out, "%s\n\n", sessionLine(status.YouTubeSession))
 
 	if status.LastRun == nil {
 		_, _ = fmt.Fprintln(out, "The server has not synced yet.")
 		return
 	}
-	_, _ = fmt.Fprintf(out, "Last sync     %s\n", syncLine(*status.LastRun))
+	printStripped(out, "Last sync     %s\n", syncLine(*status.LastRun))
 	switch {
 	case status.LastOKRun == nil:
 		_, _ = fmt.Fprintln(out, "Last ok sync  never")
 	case status.LastOKRun.ID != status.LastRun.ID:
-		_, _ = fmt.Fprintf(out, "Last ok sync  %s\n", syncLine(*status.LastOKRun))
+		printStripped(out, "Last ok sync  %s\n", syncLine(*status.LastOKRun))
 	}
 	for _, failure := range status.LastRun.Failures {
-		_, _ = fmt.Fprintf(out, "  %s %s: %s\n", failure.Stage, failedOn(failure), failure.Error)
+		printStripped(out, "  %s %s: %s\n", failure.Stage, failedOn(failure), failure.Error)
 	}
 	quota := status.Sync.Quota
 	if quota.UnitsLimit > 0 {
@@ -177,7 +177,7 @@ func printStatus(out io.Writer, status api.Status, now time.Time) {
 		if push.Held {
 			line += ", waiting on a write YouTube refused today"
 		}
-		_, _ = fmt.Fprintln(out, line)
+		printStripped(out, "%s\n", line)
 	}
 	if misses := status.Sync.ProbeMissesLastDay; misses > 0 {
 		_, _ = fmt.Fprintf(out, "The sweep found %s on YouTube in the last day that the probe missed.\n", count(misses, "changed playlist"))
@@ -341,7 +341,7 @@ func printSyncs(out io.Writer, runs []api.SyncRun) {
 		}
 		_, _ = fmt.Fprintf(out, "\nSync %d, %s:\n", run.ID, outcome(run))
 		for _, failure := range run.Failures {
-			_, _ = fmt.Fprintf(out, "  %s %s: %s\n", failure.Stage, failedOn(failure), failure.Error)
+			printStripped(out, "  %s %s: %s\n", failure.Stage, failedOn(failure), failure.Error)
 		}
 	}
 }

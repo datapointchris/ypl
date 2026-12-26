@@ -229,7 +229,7 @@ func (a *app) standIn(ctx context.Context, args []string, stdout, stderr io.Writ
 	}
 	apiOverride = os.Getenv(apiOverrideEnv)
 	withoutTurn := func(err error) {
-		_, _ = fmt.Fprintf(stderr, "Resolving without a turn at the server's door: %v\n", reported(err))
+		printStripped(stderr, "Resolving without a turn at the server's door: %v\n", reported(err))
 	}
 	lease, handed := handedLease(time.Now())
 	if !handed {

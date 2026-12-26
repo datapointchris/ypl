@@ -139,7 +139,7 @@ func (a *app) playsAddCommand() *cobra.Command {
 			if asJSON {
 				return emitJSON(cmd.OutOrStdout(), play)
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%d  %s  %s\n", play.Handle, play.PlayedTs, play.Video.Title)
+			printStripped(cmd.OutOrStdout(), "%d  %s  %s\n", play.Handle, play.PlayedTs, play.Video.Title)
 			return nil
 		},
 	}
@@ -207,7 +207,7 @@ func (a *app) playsShowCommand() *cobra.Command {
 			if asJSON {
 				return emitJSON(cmd.OutOrStdout(), play)
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%d  %s\n%s\n%s\n%s\n",
+			printStripped(cmd.OutOrStdout(), "%d  %s\n%s\n%s\n%s\n",
 				play.Handle, play.PlayedTs, play.Video.Title, play.Video.ChannelTitle, play.ID)
 			return nil
 		},

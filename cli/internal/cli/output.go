@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/datapointchris/gotermboard/terminalcontrol"
 	"github.com/mattn/go-runewidth"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -70,10 +71,14 @@ const gutter = "  "
 //
 // No rows writes nothing, so a caller sees an empty answer rather than a header
 // for one.
+//
+// Each cell is written without its terminal controls, since a cell holds text
+// the server, YouTube or mpv wrote.
 func table(out io.Writer, width int, columns []column, rows [][]string) {
 	if len(rows) == 0 {
 		return
 	}
+	rows = printableRows(rows)
 	widths := make([]int, len(columns))
 	for i, c := range columns {
 		widths[i] = runewidth.StringWidth(c.heading)
@@ -106,6 +111,28 @@ func table(out io.Writer, width int, columns []column, rows [][]string) {
 	for _, row := range rows {
 		line(row)
 	}
+}
+
+// printableRows is rows with each cell's terminal controls removed.
+func printableRows(rows [][]string) [][]string {
+	printable := make([][]string, len(rows))
+	for i, row := range rows {
+		printable[i] = make([]string, len(row))
+		for j, cell := range row {
+			printable[i][j] = terminalcontrol.Strip(cell)
+		}
+	}
+	return printable
+}
+
+// printStripped formats a line and writes it without its terminal controls.
+// Titles, channel names, tracklist lines, descriptions, transcripts and the
+// server's error messages are text that YouTube, the server or mpv wrote. One
+// holding an escape sequence could otherwise set the clipboard, or hide and
+// fake the lines around it. Newlines and tabs stay. The stored value and the
+// --json rendering keep the text as written.
+func printStripped(out io.Writer, format string, args ...any) {
+	_, _ = io.WriteString(out, terminalcontrol.Strip(fmt.Sprintf(format, args...)))
 }
 
 // fit narrows a column a cell at a time until a row fits width: the widest
@@ -155,7 +182,7 @@ func widthOf(out io.Writer) int {
 // writes to stderr, so a --json caller's stdout stays one parsable document and
 // a person is not left unable to tell an empty answer from a broken command.
 func nothing(cmd *cobra.Command, sentence string) {
-	_, _ = fmt.Fprintln(cmd.ErrOrStderr(), sentence)
+	printStripped(cmd.ErrOrStderr(), "%s\n", sentence)
 }
 
 // count is n things, named singly or plurally. "1 videos" reads as a rendering

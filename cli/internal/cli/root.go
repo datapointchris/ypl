@@ -276,7 +276,7 @@ func report(out io.Writer, err error) {
 	if err == nil || errors.As(err, &code) || errors.Is(err, goclikit.ErrReported) {
 		return
 	}
-	_, _ = fmt.Fprintln(out, "error:", err)
+	printStripped(out, "error: %v\n", err)
 }
 
 // AutoUpdateConfig is the daily update check that runs beside a command.

@@ -116,7 +116,7 @@ func (a *app) rateCommand() *cobra.Command {
 			if asJSON {
 				return emitJSON(cmd.OutOrStdout(), stored)
 			}
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), describeRating(stored))
+			printStripped(cmd.OutOrStdout(), "%s\n", describeRating(stored))
 			return nil
 		},
 	}
@@ -157,7 +157,7 @@ func pickVideo(cmd *cobra.Command, client *api.Client) (api.HistoryEntry, error)
 	}
 	entries, err := client.History(ctx, historyOffered)
 	if err != nil {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "The watch history could not be read: %v\n", err)
+		printStripped(cmd.ErrOrStderr(), "The watch history could not be read: %v\n", err)
 		entries = nil
 	}
 	videos, err := client.ListVideos(ctx, api.VideoFilter{Sort: "title"})
@@ -168,14 +168,14 @@ func pickVideo(cmd *cobra.Command, client *api.Client) (api.HistoryEntry, error)
 	var lines strings.Builder
 	for _, entry := range entries {
 		byID[entry.Video.ID] = entry
-		_, _ = fmt.Fprintf(&lines, "%s\t%s\t%s  · %s\n", entry.Video.ID, historyMark(entry.Position), entry.Video.Title, entry.Video.ChannelTitle)
+		printStripped(&lines, "%s\t%s\t%s  · %s\n", entry.Video.ID, historyMark(entry.Position), entry.Video.Title, entry.Video.ChannelTitle)
 	}
 	for _, video := range videos {
 		if _, listed := byID[video.ID]; listed {
 			continue
 		}
 		byID[video.ID] = api.HistoryEntry{Video: api.PlayedVideo{ID: video.ID, Title: video.Title, ChannelTitle: video.ChannelTitle}}
-		_, _ = fmt.Fprintf(&lines, "%s\t\t%s  · %s\n", video.ID, video.Title, video.ChannelTitle)
+		printStripped(&lines, "%s\t\t%s  · %s\n", video.ID, video.Title, video.ChannelTitle)
 	}
 	if len(byID) == 0 {
 		return api.HistoryEntry{}, errors.New("the library holds no video")
