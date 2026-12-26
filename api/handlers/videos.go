@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"slices"
+	"sort"
 	"strings"
 
 	"golang.org/x/text/language"
@@ -225,8 +226,12 @@ func (h *Handlers) listVideos(w http.ResponseWriter, r *http.Request) {
 			rand.Shuffle(len(videos), func(i, j int) { videos[i], videos[j] = videos[j], videos[i] })
 			answer = page[libraryVideo]{Data: videos[:min(int64(len(videos)), limit)], HasMore: false}
 		} else {
-			slices.SortFunc(videos, func(a, b libraryVideo) int {
-				return cmp.Or(order.compare(&a, &b), c.compare(a.Title, b.Title), cmp.Compare(a.ID, b.ID))
+			// The comparator reads each video where it sits in the slice. A
+			// comparator taking libraryVideo by value would copy two of them
+			// on every comparison.
+			sort.Slice(videos, func(i, j int) bool {
+				a, b := &videos[i], &videos[j]
+				return cmp.Or(order.compare(a, b), c.compare(a.Title, b.Title), cmp.Compare(a.ID, b.ID)) < 0
 			})
 			if answer, ok = pageAfter(w, videos, func(v libraryVideo) string { return v.ID }, after, limit); !ok {
 				return nil
