@@ -200,8 +200,8 @@ jobs:
       # deliberately rather than one the next `feat!:` takes on its own.
       #
       # svu only prints a version, and prints the current one unchanged when
-      # nothing under cli/ is releasable. That equality is what gates the two
-      # jobs below.
+      # nothing under cli/ is releasable. That equality is what gates the CLI
+      # release below.
       #
       # svu exits 1 when no tag matches --tag.pattern, so it cannot name the
       # first release: there is no version for it to bump. That case is decided
@@ -239,140 +239,36 @@ jobs:
           echo "release-outcome: nothing to release"
           echo "::notice::release-outcome: nothing to release"
 
-  build:
-    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
-    needs: version
-    if: needs.version.outputs.tag != ''
-    runs-on: ubuntu-26.04
-
-    strategy:
-      fail-fast: false
-      matrix:
-        goos: [linux, darwin]
-        goarch: [amd64, arm64]
-
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: cli/go.mod
-          cache-dependency-path: cli/go.sum
-
-      # The archive name is `ypl_<version>_<os>_<arch>`. goselfupdate, which
-      # `ypl update` runs, matches the OS and the Go arch as delimited words in
-      # an asset's name, so the underscores are what make an asset findable.
-      # CGO off so the binary runs on a machine without the build host's libc.
-      - name: Build and archive
-        working-directory: cli
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: '0'
-          TAG: ${{ needs.version.outputs.tag }}
-        run: |
-          version="${TAG#cli/}"
-          version_num="${version#v}"
-          mkdir -p ../dist
-          go build -trimpath \
-            -ldflags "-s -w -X github.com/datapointchris/ypl/cli/internal/cli.version=${version}" \
-            -o ../dist/ypl .
-          tar -czf "../dist/ypl_${version_num}_${GOOS}_${GOARCH}.tar.gz" -C ../dist ypl
-          rm ../dist/ypl
-
-      # The release job attaches these to the GitHub release in this run, so a day outlives every use.
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ypl-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: dist/*.tar.gz
-          if-no-files-found: error
-          retention-days: 1
-
+  # The CLI's archive for each platform, published as the tag's release. The
+  # release creates the tag at the commit being built, because a tag pushed
+  # with GITHUB_TOKEN cannot trigger another workflow. goselfupdate, which
+  # `ypl update` runs, matches the archive names.
+  #
   # A CLI that sends a field its server does not know is refused, so the CLI
   # never publishes past a failed image. A run that builds no image still does.
-  publish:
+  cli-release:
     name: Publish the CLI release
-    needs: [version, build, image]
-    if: always() && needs.build.result == 'success' && (needs.image.result == 'success' || needs.image.result == 'skipped')
-    runs-on: ubuntu-26.04
+    needs: [version, image]
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.version.outputs.tag != '' && (needs.image.result == 'success' || needs.image.result == 'skipped') }}
+    uses: datapointchris/reusable-workflows/.github/workflows/go-release-assets.yml@v1
     permissions:
       contents: write
+      # The shared workflow's cache job holds it. GitHub checks that job's
+      # grant at startup, though with no cache registry it skips.
+      id-token: write
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+      previous: ${{ needs.version.outputs.previous }}
+      name: ypl
+      directory: cli
+      version-variable: github.com/datapointchris/ypl/cli/internal/cli.version
 
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: ypl-*
-          path: dist
-          merge-multiple: true
-
-      # `--` rather than `./*`: both stop a leading-dash filename being read as
-      # an option, but sha256sum echoes its argument verbatim, so `./*` writes
-      # every entry as ./name while the release asset is named name.
-      - name: Generate checksums
-        run: cd dist && sha256sum -- *.tar.gz > checksums.txt
-
-      # Not `generate_release_notes`, which lists every merged PR since the last
-      # published release, the ones that only touched the server included.
-      - name: Build release notes
-        env:
-          TAG: ${{ needs.version.outputs.tag }}
-          PREVIOUS: ${{ needs.version.outputs.previous }}
-        run: |
-          range="${PREVIOUS:+${PREVIOUS}..}HEAD"
-          {
-            echo '## Changes'
-            echo
-            git log --no-merges --pretty='- %s (%h)' "$range" -- cli
-            if [ -n "$PREVIOUS" ]; then
-              echo
-              echo "**Full changelog**: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${PREVIOUS}...${TAG}"
-            fi
-          } >release-notes.md
-          cat release-notes.md
-
-      # A push to main that landed while this run built has its own run, which
-      # resolves its version from the same previous tag and so releases this
-      # commit's cli/ changes too. Two runs would otherwise both claim one tag,
-      # and GitHub answers 403 to tagging the older commit when the newer push
-      # changed a workflow file, because GITHUB_TOKEN holds no workflows
-      # permission.
-      - name: Leave the release to a newer push
-        id: tip
-        run: |
-          tip=$(git ls-remote origin refs/heads/main | cut -f1)
-          if [ "$tip" != "$GITHUB_SHA" ]; then
-            echo "main is at ${tip}, past ${GITHUB_SHA}; the run for ${tip} releases these commits"
-            echo "superseded=true" >>"$GITHUB_OUTPUT"
-          fi
-
-      # Creates the tag as well as the release, at the commit being built. A tag
-      # pushed with GITHUB_TOKEN cannot trigger another workflow, so tagging in
-      # one job and firing the build on the tag would never run at all.
-      # SHA-pinned because it is third-party, the major tag moves, and this job
-      # holds contents: write.
-      - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
-        if: steps.tip.outputs.superseded != 'true'
-        with:
-          tag_name: ${{ needs.version.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          files: dist/*
-          body_path: release-notes.md
-
-      # A program waiting on this commit finds the job by this step's name, and
-      # reads the plain line from its log. A person reads the notice on the
-      # run's page. The name and the prefix stay as they are, because those
-      # readers match them.
-      - name: Say what the release did
-        env:
-          TAG: ${{ needs.version.outputs.tag }}
-          SUPERSEDED: ${{ steps.tip.outputs.superseded }}
-        run: |
-          outcome="published ${TAG}"
-          if [ "$SUPERSEDED" = true ]; then
-            outcome="left to a newer push"
-          fi
-          echo "release-outcome: ${outcome}"
-          echo "::notice::release-outcome: ${outcome}"
+  # The build's archives live minutes rather than their day of retention.
+  delete-cli-release-artifact:
+    name: Delete the CLI's build artifact
+    needs: cli-release
+    uses: datapointchris/reusable-workflows/.github/workflows/delete-run-artifact.yml@v1
+    permissions:
+      actions: write
+    with:
+      artifact: ${{ needs.cli-release.outputs.artifact }}
