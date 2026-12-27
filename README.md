@@ -122,6 +122,10 @@ for a command that ran and failed. A few reads also spend a code on a real state
 failure, after writing their answer, so a status bar or a timer can run them unguarded. Each one's
 `--help` names the state and its code.
 
+`play` and `ytdlp` exit 4 where the server's door stayed busy through every attempt. That is the one
+failure where the same command run later can work. A command ended by Ctrl-C exits 130. That covers
+`play`, and the picker and prompts of `rate`.
+
 `--no-input` forbids every prompt, so a script can take the non-interactive path from a terminal. A
 delete then needs `--yes`. An edit then needs its buffer piped in.
 
@@ -165,8 +169,11 @@ Each video streams through the yt-dlp on this machine, which mpv runs. Before mp
 one, `ypl play` takes a turn at the server's door, so this machine's reads and the server's own never
 come close together. A wait for the door is said on the terminal. While YouTube's refusal has
 paused the door, the first video waits for it to open. A pause that begins once playback is under
-way stops mpv, and `ypl play` says why and exits 1. A resolve that YouTube refuses is reported to
-the server, so its own reads pause too.
+way stops mpv, and `ypl play` says why and exits 1. A door that stays busy through three tries for
+the first video's turn ends `ypl play` before mpv starts, with exit 4. A resolve that YouTube
+refuses is reported to the server, so its own reads pause too.
+
+Ctrl-C quits mpv, and `ypl play` exits 130 once it has recorded what played.
 
 `ypl play` needs the server for its list of videos, and fails without it. Once it has the list, each
 video plays without a turn wherever the server cannot be reached, and the terminal says so.

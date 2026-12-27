@@ -42,7 +42,8 @@ func (a *app) rateCommand() *cobra.Command {
 			"account writes to that history. With no --like, --dislike or --note it then asks\n" +
 			"for the kind, the message, the tags and where in the mix, offering YouTube's\n" +
 			"resume point; with one, it records what the flags gave and nothing else.\n\n" +
-			"Without a terminal, or under --no-input, name the video and give the kind.",
+			"Without a terminal, or under --no-input, name the video and give the kind.\n\n" +
+			"Canceling the picker or the prompts records nothing and exits 130.",
 		Example: "  ypl rate                                             pick a mix, then rate it\n" +
 			"  ypl rate --like -m 'great closing hour'              pick it, and like it\n" +
 			"  ypl rate dQw4w9WgXcQ --note -m 'too much talk'       a note on one mix\n" +

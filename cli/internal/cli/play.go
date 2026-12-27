@@ -36,7 +36,9 @@ func (a *app) playCommand() *cobra.Command {
 			"While the door is paused, playback waits for it to open before it starts, and\n" +
 			"stops where the pause begins after it started. The list of videos comes from\n" +
 			"the server, so nothing plays without it. Where the server cannot be reached\n" +
-			"after that, videos play without a turn.",
+			"after that, videos play without a turn.\n\n" +
+			"This exits 4 where the door stays busy through every try for the first video's\n" +
+			"turn, and 130 when Ctrl-C ends playback.",
 		Example: "  ypl play sunday-morning             the whole playlist, in its order\n" +
 			"  ypl play                            what you have heard least lately\n" +
 			"  ypl play sunday-morning --audio     no video window\n" +
