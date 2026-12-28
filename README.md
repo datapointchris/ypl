@@ -38,6 +38,21 @@ docker pull ghcr.io/datapointchris/ypl-api   # the server's image; :sha-<short> 
 A daily run rebuilds the server's image where Debian has a newer package for it. That build is tagged
 `:sha-<short>-r<run>`, after the commit and the run that built it.
 
+The server's own version is a bare `v<semver>` tag on this repository, cut from the commit subjects
+since the last one. Each version publishes `ghcr.io/datapointchris/ypl/manifests:<semver>`, which is
+`deploy/` with the server's image pinned by digest, for a cluster to follow by semver range. The
+image it pins is tagged `:<semver>` too. The release signs both keylessly, as its own workflow on
+`main`, so a copy from anywhere else fails this check:
+
+```bash
+cosign verify ghcr.io/datapointchris/ypl/manifests:<semver> \
+  --certificate-identity https://github.com/datapointchris/ypl/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`deploy/app/api.yaml` says what the cluster supplies beside the manifests: the settings, the
+YouTube credentials, the route and the network policies.
+
 A check at most once a day says when a newer release is out. `ypl update` refuses to replace a
 development build.
 

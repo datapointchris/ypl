@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Installs the tools the release runs, each at a pinned version and SHA-256, for the runner's architecture.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: install-tools <directory> <tool>...
+
+Downloads each tool's linux release for this machine's architecture, amd64 or
+arm64, into <directory>. Checks it against the SHA-256 pinned here, and leaves
+an executable named for the tool. The tools are the names that pin below takes.
+
+A bump edits a tool's version and both its SHA-256s together.
+EOF
+}
+
+die() {
+  printf 'install-tools: %s\n' "$*" >&2
+  exit 1
+}
+
+if [ $# -lt 2 ]; then
+  usage >&2
+  exit 2
+fi
+directory=$1
+shift
+
+case $(uname -m) in
+  x86_64) arch=amd64 ;;
+  aarch64 | arm64) arch=arm64 ;;
+  *) die "no release is pinned for architecture $(uname -m)" ;;
+esac
+
+# Sets version, sha256, url, and member: the file to take from a tarball, or
+# empty where the asset is the binary itself. flux follows the version the
+# cluster runs, so the artifact it pushes is one the cluster's source reads.
+pin() {
+  local amd64 arm64
+  case $1 in
+    kustomize)
+      version=5.8.3
+      amd64=cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61
+      arm64=9867b76482cfc6d25b546abc1d2b5a32bd137505aba640649b4b378f64f6d68f
+      url=https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv$version/kustomize_v${version}_linux_$arch.tar.gz
+      member=kustomize
+      ;;
+    flux)
+      version=2.10.2
+      amd64=bb8d4e122bbd22224ecbbd519e0ef65d74e2468410f4293ad56926d1db769544
+      arm64=08465ab8689552fa14cf595e83ce643f2a8576eb8b01251d7d7e5604302a82c6
+      url=https://github.com/fluxcd/flux2/releases/download/v$version/flux_${version}_linux_$arch.tar.gz
+      member=flux
+      ;;
+    cosign)
+      version=3.1.7
+      amd64=51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+      arm64=c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977
+      url=https://github.com/sigstore/cosign/releases/download/v$version/cosign-linux-$arch
+      member=
+      ;;
+    *) die "no pin for $1" ;;
+  esac
+  if [ "$arch" = amd64 ]; then sha256=$amd64; else sha256=$arm64; fi
+}
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$directory"
+for tool in "$@"; do
+  pin "$tool"
+  asset=$work/$tool.download
+  curl -fsSL --retry 5 --retry-delay 20 -o "$asset" "$url"
+  printf '%s  %s\n' "$sha256" "$asset" | sha256sum -c --quiet - \
+    || die "$tool $version for linux/$arch does not match its pinned SHA-256"
+  if [ -n "$member" ]; then
+    tar -xzf "$asset" -C "$work" "$member"
+    install -m 0755 "$work/$member" "$directory/$tool"
+  else
+    install -m 0755 "$asset" "$directory/$tool"
+  fi
+  echo "installed $tool $version for linux/$arch"
+done

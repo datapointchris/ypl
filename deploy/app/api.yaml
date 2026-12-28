@@ -1,0 +1,174 @@
+# The ypl server: one process over one SQLite file, behind a Service.
+#
+# The cluster supplies what this directory does not create:
+#
+# - A ConfigMap named ypl-settings, holding OIDC_ISSUER, PUBLIC_URL,
+#   OTEL_EXPORTER_OTLP_ENDPOINT, and the yt-dlp pace in YPL_YTDLP_GAP,
+#   YPL_YTDLP_JITTER and YPL_YTDLP_SLEEPS. api/README.md says what each
+#   variable the server reads does.
+# - A Secret named ypl-youtube, holding YOUTUBE_CLIENT_ID,
+#   YOUTUBE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN and YPL_YOUTUBE_COOKIE_KEY.
+#   The server refuses to start without the first three, and answers a
+#   watch-history read 503 without the fourth.
+# - A route to the Service for ypl's public name, which PUBLIC_URL names.
+# - Each NetworkPolicy the pod reaches the identity provider, YouTube and the
+#   telemetry collector through.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ypl-api
+  labels:
+    app.kubernetes.io/instance: ypl-api
+    app.kubernetes.io/component: api
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ypl-api
+  labels:
+    app.kubernetes.io/instance: ypl-api
+    app.kubernetes.io/component: api
+spec:
+  selector:
+    app.kubernetes.io/name: ypl
+    app.kubernetes.io/instance: ypl-api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# A StatefulSet of one, because the store takes one writer and the yt-dlp door
+# paces every read from one address inside one process. A Deployment replaces a
+# deleted pod while the old one is still terminating, and ReadWriteOnce lets
+# both mount the volume on one node.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ypl-api
+  labels:
+    app.kubernetes.io/instance: ypl-api
+    app.kubernetes.io/component: api
+  annotations:
+    kubernetes.io/description: The ypl server, mirroring the channel's playlists, reading each mix's tracklist through yt-dlp, and answering the ypl CLI
+spec:
+  replicas: 1
+  serviceName: ypl-api
+  # The default, OrderedReady, holds a rollout until the current pod is Ready,
+  # so a release whose server crashes at start would stop the next release
+  # replacing it.
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ypl
+      app.kubernetes.io/instance: ypl-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: ypl-api
+        app.kubernetes.io/component: api
+    spec:
+      serviceAccountName: ypl-api
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The pod names its uid, because an admission policy reads the pod spec
+      # and never the image's USER. 10001 is the image's USER too, and the
+      # group owns the store's volume.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        # The volume's own directory already carries the group once the first
+        # start sets it, so the kubelet walks nothing after that.
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      # Above api/main.go's shutdownGrace, the longest the server drains after
+      # TERM. A watch-history read cut short loses the cookies YouTube rotated
+      # during it.
+      terminationGracePeriodSeconds: 90
+      containers:
+        - name: api
+          image: ypl-api
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          # Listed last, the Secret wins over any key of the same name in the ConfigMap.
+          envFrom:
+            - configMapRef:
+                name: ypl-settings
+            - secretRef:
+                name: ypl-youtube
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            # The telemetry forwarder makes k8s.node.name a span's host.name.
+            # NODE_NAME has to come first in this list for $(NODE_NAME) to expand.
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: deployment.environment.name=production,k8s.node.name=$(NODE_NAME)
+          # The server binds its port once its configuration reads, and answers
+          # /health from then on, while it opens the store. /ready answers 503
+          # until the store is open and the identity provider's keys are read the
+          # first time, and 200 after, so a later outage there is answered per
+          # request with the server's own error.
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # top-processes read ypl-api at 42.2 MiB resident on ypl-lxc, at rest,
+          # on 2026-12-28. A read adds yt-dlp, the deno it starts and ffmpeg, one
+          # read at a time, and their peak is not measured. The limit equals the
+          # request, so the pod never uses more memory than the scheduler set
+          # aside for it.
+          #
+          # The ephemeral-storage limit covers the two emptyDirs below, which the
+          # kubelet counts against it.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 1Gi
+              ephemeral-storage: 1Gi
+            limits:
+              memory: 1Gi
+              ephemeral-storage: 9Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: db
+              mountPath: /var/db/ypl
+            - name: tmp
+              mountPath: /tmp
+            - name: home
+              mountPath: /home/ypl
+      volumes:
+        - name: db
+          persistentVolumeClaim:
+            claimName: ypl-db
+        # Each yt-dlp read writes in a directory of its own here, removed once
+        # its answer ends: a caption track, a video's audio, or a person's run.
+        # The server stops a run once the disk holds less than DiskFloor in
+        # api/ytdlp/run.go, and the kubelet evicts the pod past this limit, so
+        # a run larger than it is cut short.
+        - name: tmp
+          emptyDir:
+            sizeLimit: 8Gi
+        # yt-dlp's and deno's caches, under the image user's home.
+        - name: home
+          emptyDir:
+            sizeLimit: 256Mi

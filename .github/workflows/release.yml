@@ -1,9 +1,16 @@
 name: Release
 
 # The daily run publishes the server image where Debian has a newer package for
-# it, so a security fix reaches the image with no commit. The CLI jobs run then
-# too. The concurrency group below keeps one pending run, so a daily run can
-# replace a push's run, and it has to release what that one would have.
+# it, so a security fix reaches the image with no commit. The CLI and app
+# version jobs run then too. The concurrency group below keeps one pending run,
+# so a daily run can replace a push's run, and it has to release what that one
+# would have.
+#
+# Three things are released, each on its own line. The server image moves
+# `:latest`, which ypl-lxc's compose file pulls. The app version cuts v<semver>
+# and pushes deploy/ as ghcr.io/datapointchris/ypl/manifests:<semver>, signed,
+# for a Flux OCIRepository to follow by semver range. The CLI cuts cli/v<semver>
+# with its archives.
 on:
   push:
     branches: [main]
@@ -143,8 +150,8 @@ jobs:
   # commit that built an image would be running before anyone read the run.
   #
   # Two tags a build. `:latest` is what the compose file on the host names. The
-  # `:sha-` tag never moves, so a k3s manifest can name a version rather than a
-  # moment, and a rollback is a manifest edit.
+  # `:sha-` tag never moves. The manifests job pins the image by digest, and
+  # tags it with the app's version as well.
   #
   # The context is api/ rather than the repo root: the server is a module of
   # its own and its migrations are embedded, so nothing outside it is read by
@@ -168,9 +175,238 @@ jobs:
       push: true
       runs-on: '"ubuntu-26.04"'
 
+  # The app's version stream, a vX.Y.Z tag on the repository's root, which
+  # names the manifests the manifests job pushes. It continues the v* line the
+  # single-user tool before the server cut. go-semantic-release reads only tags
+  # that parse as semver, so the CLI's cli/v* stream neither feeds it nor is cut
+  # by it. It reads every commit's subject, one under cli/ included, because it
+  # reads no paths. Where the commits since the last version call for none, it
+  # cuts nothing.
+  release:
+    needs: validate
+    uses: datapointchris/reusable-workflows/.github/workflows/go-semantic-release.yml@v1
+    permissions:
+      contents: write
+
+  # The app version this commit carries. release names it on the run that cuts
+  # it. A re-run, or a dispatch or daily run on a released commit, finds no
+  # change since its tag, so release names none. The v* tag on the commit names
+  # it then, and the published job finds what that version already holds.
+  # Neither names one on a run that cut no version.
+  app-version:
+    name: Read the app version on this commit
+    needs: release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Take the version release cut, or the v* tag already on this commit
+        id: version
+        env:
+          CUT: ${{ needs.release.outputs.version }}
+        run: |
+          if [ -n "$CUT" ]; then
+            echo "version=$CUT" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # An annotated tag lists its commit on a ^{} line. The pattern also
+          # matches cli/v* tags, which the semver filter then drops.
+          tag=$(git ls-remote --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" 'v*' |
+            awk -v sha="$GITHUB_SHA" '$1 == sha { sub("^refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' |
+            awk '/^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/' |
+            sort -V | tail -n 1)
+          [ -n "$tag" ] || exit 0
+          echo "::notice::${tag} is already on ${GITHUB_SHA}, so the published job reads what it holds"
+          echo "version=${tag#v}" >>"$GITHUB_OUTPUT"
+
+  # One version names one image and one artifact. The manifests job tags the
+  # manifests with the version last, once they are signed, so a version whose
+  # manifests are tagged was published whole, and nothing publishes it again. A
+  # version whose image is tagged and whose manifests are not is a run that
+  # failed partway, and the next run pins the image that one tagged. Only "not
+  # found" counts as absent, so a registry error never publishes a version anew.
+  published:
+    name: Find what this version already published
+    needs: app-version
+    if: needs.app-version.outputs.version != ''
+    runs-on: ubuntu-26.04
+    # A stalled registry fails here rather than at Actions' six-hour default.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/ypl-api
+      MANIFESTS: ghcr.io/${{ github.repository }}/manifests
+      VERSION: ${{ needs.app-version.outputs.version }}
+    outputs:
+      image: ${{ steps.published.outputs.image }}
+      manifests: ${{ steps.published.outputs.manifests }}
+    steps:
+      # The token reaches docker on stdin, never on its command line.
+      - name: Log in to GitHub Container Registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
+
+      # Each output is the published digest, or empty where the version has none.
+      # The manifests job tags the image before it pushes any manifests, so an
+      # image with no version tag means no manifests either, and the manifests
+      # package is not read. That package does not exist before the first one.
+      - name: Find the version's image and manifests if they are already published
+        id: published
+        run: |
+          published_digest() {
+            local manifest
+            if manifest=$(docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' 2>"$RUNNER_TEMP/inspect.err"); then
+              jq -er .digest <<<"$manifest"
+              echo "::notice::$1 is already published" >&2
+            elif ! grep -q ': not found$' "$RUNNER_TEMP/inspect.err"; then
+              cat "$RUNNER_TEMP/inspect.err" >&2
+              return 1
+            fi
+          }
+          image=$(published_digest "$IMAGE:$VERSION")
+          manifests=''
+          if [ -n "$image" ]; then
+            manifests=$(published_digest "$MANIFESTS:$VERSION")
+          fi
+          echo "image=$image" >>"$GITHUB_OUTPUT"
+          echo "manifests=$manifests" >>"$GITHUB_OUTPUT"
+
+  # What k3s deploys: deploy/ with the server image pinned by digest, pushed as
+  # ghcr.io/<owner>/ypl/manifests:<app version>. It signs the image and the
+  # manifests keyless, under an identity naming release.yml on this ref, which
+  # the cluster's source verifies. A run that cuts no version, and a version
+  # already published whole, publish nothing.
+  #
+  # The image is the one this run built, where the server changed. Otherwise
+  # `:latest` is already the build of this commit's server, because the changes
+  # job diffs against the commit that `:latest` was built from. So the manifests
+  # job tags an existing digest with the version and builds nothing, and no
+  # tag is left on a second build of one commit.
+  manifests:
+    name: Publish the manifests for k3s
+    needs: [changes, image, app-version, published]
+    # The image call is skipped where the server is unchanged. changes has to
+    # have succeeded, because a skipped image then means `:latest` is current.
+    if: ${{ !cancelled() && needs.app-version.outputs.version != '' && needs.published.result == 'success' && needs.published.outputs.manifests == '' && needs.changes.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.image.result) }}
+    runs-on: ubuntu-26.04
+    # A stalled download fails the job here rather than at Actions' six-hour default.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      # The OIDC token cosign trades for a signing certificate naming this workflow.
+      id-token: write
+    env:
+      VERSION: ${{ needs.app-version.outputs.version }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/ypl-api
+      MANIFESTS: ghcr.io/${{ github.repository }}/manifests
+    # A named bash runs with pipefail.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      # imagetools, flux and cosign push with Docker's config. The token
+      # reaches docker on stdin, never on its command line.
+      - name: Log in to GitHub Container Registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
+
+      # The version tag is a copy of the same index, so it names the digest the
+      # manifests pin, which the check confirms.
+      - name: Name the image by its digest, and tag it with the version
+        id: image
+        env:
+          PUBLISHED: ${{ needs.published.outputs.image }}
+          BUILT: ${{ needs.image.outputs.digest }}
+          BUILD_TAG: ${{ needs.changes.outputs.tag }}
+        run: |
+          resolve() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest
+          }
+          if [ -n "$PUBLISHED" ]; then
+            digest=$PUBLISHED
+          elif [ -n "$BUILT" ]; then
+            digest=$(resolve "$IMAGE:$BUILD_TAG")
+            if [ "$digest" != "$BUILT" ]; then
+              echo "$IMAGE:$BUILD_TAG is $digest, not the $BUILT this run built" >&2
+              exit 1
+            fi
+          else
+            digest=$(resolve "$IMAGE:latest")
+          fi
+          [[ $digest == sha256:* ]] || { echo "no digest for the image to pin: '$digest'" >&2; exit 1; }
+          if [ -z "$PUBLISHED" ]; then
+            docker buildx imagetools create --tag "$IMAGE:$VERSION" "$IMAGE@$digest" >&2
+          fi
+          tagged=$(resolve "$IMAGE:$VERSION")
+          [ "$tagged" = "$digest" ] || { echo "$IMAGE:$VERSION is $tagged, not $digest" >&2; exit 1; }
+          echo "ref=$IMAGE@$digest" >>"$GITHUB_OUTPUT"
+          echo "Image \`$IMAGE@$digest\`, tagged \`$VERSION\`" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Install flux, kustomize and cosign
+        run: |
+          release/install-tools "$RUNNER_TEMP/bin" flux kustomize cosign
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+
+      # Pushed as manifests:unsigned-<version>, a tag that is no semver
+      # version. A deployment following a version range therefore cannot see
+      # the artifact before its signature exists. --reproducible makes a re-run
+      # send the same bytes for the same digest. The source and revision travel
+      # in the artifact, and Flux reports them beside what it applied.
+      - name: Push the manifests
+        id: manifests
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          work=$RUNNER_TEMP/manifests
+          release/pin-manifests --image "$IMAGE_REF" --version "$VERSION" --out "$work"
+          pushed=$(flux push artifact "oci://$MANIFESTS:unsigned-$VERSION" --path="$work" \
+            --source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --revision="$VERSION@sha1:$GITHUB_SHA" \
+            --reproducible --output=json | jq -er .digest)
+          [[ $pushed == sha256:* ]] || { echo "flux push named no digest: '$pushed'" >&2; exit 1; }
+          echo "ref=$MANIFESTS@$pushed" >>"$GITHUB_OUTPUT"
+          echo "Manifests \`$MANIFESTS:unsigned-$VERSION\` as \`$MANIFESTS@$pushed\`" >>"$GITHUB_STEP_SUMMARY"
+
+      # Keyless, so the signing certificate names this workflow on this ref and
+      # no key exists to keep. The verify proves the refs the summary prints are
+      # the ones a consumer can check. A re-run signs again, and either
+      # signature verifies.
+      - name: Sign the image and the manifests
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+          MANIFESTS_REF: ${{ steps.manifests.outputs.ref }}
+        run: |
+          cosign sign --yes "$IMAGE_REF"
+          cosign sign --yes "$MANIFESTS_REF"
+          cosign verify --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$IMAGE_REF" "$MANIFESTS_REF" >/dev/null
+          echo "Signed and verified for \`$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF\`" >>"$GITHUB_STEP_SUMMARY"
+
+      # A signature belongs to the digest, so the version tag added here points
+      # at an artifact that already verifies. A deployment following the range
+      # sees the version only once it can apply it.
+      - name: Tag the signed manifests with the version
+        env:
+          MANIFESTS_REF: ${{ steps.manifests.outputs.ref }}
+        run: |
+          flux tag artifact "oci://$MANIFESTS:unsigned-$VERSION" --tag="$VERSION"
+          tagged=$(docker buildx imagetools inspect "$MANIFESTS:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
+          signed=${MANIFESTS_REF#*@}
+          [ "$tagged" = "$signed" ] || { echo "$MANIFESTS:$VERSION is $tagged, not the $signed this run signed" >&2; exit 1; }
+          echo "Manifests tagged \`$MANIFESTS:$VERSION\`" >>"$GITHUB_STEP_SUMMARY"
+
   # The Go CLI is a nested module with its own version, tagged `cli/v1.2.3`.
-  # The repository's bare `v*` tags belong to the single-user tool it replaced,
-  # so the prefix keeps the CLI's line from being read against them. svu's
+  # The repository's bare `v*` tags are the app's version line, which the
+  # release job cuts, so the prefix keeps the CLI's line apart from it. svu's
   # --log.directory confines the release to commits touching `cli/`, so a
   # change to the server or to this file releases nothing, whatever
   # conventional type its commit carries.
