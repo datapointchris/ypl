@@ -30,16 +30,25 @@ import (
 // image is the Postgres the cluster runs.
 const image = "postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"
 
-const templateName = "ypl_test_template"
+// templateName is this binary's template. `go test ./...` runs one binary per
+// package against one TEST_DATABASE_URL server, and Postgres refuses to clone
+// a template another session is dropping or connected to, so no two binaries
+// share one.
+var templateName = fmt.Sprintf("ypl_test_template_%d", os.Getpid())
 
-// A database's roles are named for it, as the cluster names them. Each clone
-// copies the grants the template's default privileges gave.
+// The roles are named as the cluster names a database ypl_test's, and every
+// binary shares them. Each clone copies the grants the template's default
+// privileges gave.
 const (
-	ownerRole     = templateName
-	appRole       = templateName + "_app"
+	ownerRole     = "ypl_test"
+	appRole       = ownerRole + "_app"
 	ownerPassword = "ypl-owner"
 	appPassword   = "ypl-app"
 )
+
+// rolesLockKey is the advisory lock a binary holds while it creates the
+// roles, because two binaries creating one role at once collide in pg_authid.
+const rolesLockKey int64 = 0x79706c_7465737401
 
 // createRoles creates or updates the owner and app roles, their passwords
 // bound as settings so no value is quoted into the statement.
@@ -256,6 +265,9 @@ func createRolesAs(ctx context.Context, admin *pgx.Conn) error {
 		return fmt.Errorf("create the roles: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", rolesLockKey); err != nil {
+		return fmt.Errorf("wait for another binary creating the roles: %w", err)
+	}
 	for setting, value := range map[string]string{
 		"storetest.owner_role":     ownerRole,
 		"storetest.app_role":       appRole,
