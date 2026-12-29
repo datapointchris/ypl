@@ -281,6 +281,18 @@ type run struct {
 	stage string
 }
 
+// readTimeout bounds one read a pass makes of YouTube, every page of it
+// included. A read of every page of a playlist of 5,000 items is 100 requests.
+// Every pass runs in one loop, so a read with no bound that YouTube never
+// answers would stop every pass after it.
+const readTimeout = time.Minute
+
+// reading is the context of one read of YouTube. A read past readTimeout fails
+// as a read does, and leaves run.ctx as it was, so the pass goes on.
+func (run *run) reading() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(run.ctx, readTimeout)
+}
+
 func (run *run) execute(jobs []Job) {
 	refused, err := run.store.Queries.CountQuotaSpentRuns(run.ctx, run.date)
 	if err != nil {
@@ -338,7 +350,9 @@ func (run *run) do(job Job, q *queue) error {
 // the pass.
 func (run *run) probe(full bool, q *queue) error {
 	listedAt := run.now()
-	listed, err := run.channel.Playlists(run.ctx)
+	ctx, cancel := run.reading()
+	listed, err := run.channel.Playlists(ctx)
+	cancel()
 	if err != nil {
 		return err
 	}
@@ -467,7 +481,9 @@ func (run *run) lengths() error {
 	for i, id := range stored {
 		ids[i] = youtube.VideoID(id)
 	}
-	videos, err := run.channel.Videos(run.ctx, ids)
+	ctx, cancel := run.reading()
+	videos, err := run.channel.Videos(ctx, ids)
+	cancel()
 	switch {
 	case errors.Is(err, youtube.ErrQuotaSpent) || (err != nil && run.ctx.Err() != nil):
 		return err
@@ -504,7 +520,9 @@ func (run *run) deleteUnlisted(listed []youtube.Playlist) error {
 			return err
 		}
 		readAt := run.now()
-		_, err := run.channel.Playlist(run.ctx, youtube.PlaylistID(id))
+		ctx, cancel := run.reading()
+		_, err := run.channel.Playlist(ctx, youtube.PlaylistID(id))
+		cancel()
 		switch {
 		case err == nil:
 			// YouTube still has the playlist, so the listing missed it, and a
@@ -597,7 +615,9 @@ func (run *run) mergePlaylist(id string) (merged, merge.Result, mergeOutcome, er
 		}
 	}
 	readAt := run.now()
-	items, err := run.channel.Items(run.ctx, youtube.PlaylistID(id))
+	ctx, cancel := run.reading()
+	items, err := run.channel.Items(ctx, youtube.PlaylistID(id))
+	cancel()
 	switch {
 	case errors.Is(err, youtube.ErrPlaylistNotFound):
 		// The playlist was deleted after it was listed or queued, or created so
@@ -715,7 +735,9 @@ func (run *run) confirmAbsences(playlist youtube.PlaylistID, base []store.BaseIt
 	if len(absent) == 0 {
 		return true, nil
 	}
-	still, err := run.channel.ExistingItems(run.ctx, absent)
+	ctx, cancel := run.reading()
+	still, err := run.channel.ExistingItems(ctx, absent)
+	cancel()
 	switch {
 	case errors.Is(err, youtube.ErrQuotaSpent) || (err != nil && run.ctx.Err() != nil):
 		return false, err

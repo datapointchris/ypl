@@ -49,6 +49,10 @@ type Channel struct {
 // longest of those.
 const ReadLag = time.Minute
 
+// tokenTimeout bounds one refresh of the channel's access token at Google's
+// token endpoint.
+const tokenTimeout = 30 * time.Second
+
 // NewChannel acts as the channel whose owner granted creds. opts apply after
 // the credentials, so option.WithEndpoint and option.WithHTTPClient point it
 // elsewhere.
@@ -56,8 +60,13 @@ const ReadLag = time.Minute
 // The client's own telemetry is off. Left on, it wraps the transport in
 // otelhttp, which sends YouTube the trace and every baggage member of the
 // request that led to the call.
+//
+// The token source refreshes through a client bounded by tokenTimeout. A
+// refresh runs on the context the source was built with, never on the context
+// of the request it authorizes, so that request's deadline does not bound it.
 func NewChannel(ctx context.Context, creds Credentials, opts ...option.ClientOption) (*Channel, error) {
-	source := oauthConfig(creds.Client).TokenSource(ctx, &oauth2.Token{RefreshToken: creds.RefreshToken})
+	refreshCtx := context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Timeout: tokenTimeout})
+	source := oauthConfig(creds.Client).TokenSource(refreshCtx, &oauth2.Token{RefreshToken: creds.RefreshToken})
 	base := []option.ClientOption{option.WithTokenSource(source), option.WithTelemetryDisabled()}
 	service, err := ytapi.NewService(ctx, append(base, opts...)...)
 	if err != nil {
