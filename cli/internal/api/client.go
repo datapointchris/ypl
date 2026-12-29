@@ -24,6 +24,22 @@ import (
 	"time"
 )
 
+// Every request carries a deadline, because a server that accepts a connection
+// and never answers would otherwise hold the command until it is killed.
+const (
+	// requestTimeout bounds a request whose caller set no deadline of its own,
+	// reading its answer included. It outlasts the longest the server takes
+	// over any other route this client calls, a playlist write's 25 seconds.
+	requestTimeout = 30 * time.Second
+
+	// doorAnswerWithin bounds a route whose answer waits on a read at the
+	// server's yt-dlp door: a transcript, the watch history, and a cookie jar
+	// the server keeps only once a history read with it answers. The server
+	// holds such a read for 2 minutes waiting for its turn, then up to 3
+	// minutes more for a caption read, so this outlasts that by a minute.
+	doorAnswerWithin = 6 * time.Minute
+)
+
 // Client reaches one ypl server.
 type Client struct {
 	base string
@@ -138,8 +154,14 @@ func (c *Client) Delete(ctx context.Context, path string) error {
 // send makes one request and decodes a 2xx body into out. A nil body sends
 // none, and a nil out reads and discards the answer. header carries the fields
 // a particular request needs beyond the ones every request sends. It returns
-// the answer's own headers, for a caller that needs the ETag.
+// the answer's own headers, for a caller that needs the ETag. A ctx with no
+// deadline gets requestTimeout.
 func (c *Client) send(ctx context.Context, method, path string, header http.Header, body, out any) (http.Header, error) {
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, requestTimeout)
+		defer cancel()
+	}
 	var encoded []byte
 	if body != nil {
 		var err error
@@ -165,7 +187,7 @@ func (c *Client) send(ctx context.Context, method, path string, header http.Head
 		return resp.Header, nil
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-		return resp.Header, fmt.Errorf("read the server's answer: %w", err)
+		return resp.Header, fmt.Errorf("read the answer of the ypl server at %s: %w", c.base, err)
 	}
 	return resp.Header, nil
 }

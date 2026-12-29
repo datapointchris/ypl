@@ -96,6 +96,8 @@ func (c *Client) ListTags(ctx context.Context) ([]TagCount, error) {
 
 // History is the newest limit library videos in the watch history.
 func (c *Client) History(ctx context.Context, limit int) ([]HistoryEntry, error) {
+	ctx, cancel := context.WithTimeout(ctx, doorAnswerWithin)
+	defer cancel()
 	entries := []HistoryEntry{}
 	err := c.Get(ctx, query("/api/v1/youtube/history", [2]string{"limit", strconv.Itoa(limit)}), &entries)
 	return entries, err
@@ -105,6 +107,8 @@ func (c *Client) History(ctx context.Context, limit int) ([]HistoryEntry, error)
 // history with. The server keeps it only once a read with it answers signed
 // in.
 func (c *Client) SetSession(ctx context.Context, jar string) (YouTubeSession, error) {
+	ctx, cancel := context.WithTimeout(ctx, doorAnswerWithin)
+	defer cancel()
 	var session YouTubeSession
 	_, err := c.send(ctx, "PUT", "/api/v1/youtube/session", nil, map[string]string{"cookie_jar": jar}, &session)
 	return session, err

@@ -165,6 +165,8 @@ func ValidLanguage(lang string) bool {
 // ReadTranscript is the video id's captions in lang, which the server reads
 // from YouTube when asked. A lang of "" is the server's own default, English.
 func (c *Client) ReadTranscript(ctx context.Context, id, lang string) (Transcript, error) {
+	ctx, cancel := context.WithTimeout(ctx, doorAnswerWithin)
+	defer cancel()
 	var transcript Transcript
 	err := c.Get(ctx, query("/api/v1/youtube/videos/"+ref(id)+"/transcript", [2]string{"lang", lang}), &transcript)
 	return transcript, err

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 )
 
 // answering is a client talking to a server that answers every request with
@@ -20,6 +21,45 @@ func answering(t *testing.T, status int, body string) *Client {
 	}))
 	t.Cleanup(server.Close)
 	return New(server.URL, server.Client())
+}
+
+// deadlineRecorder answers nothing and keeps the time each request was given.
+type deadlineRecorder struct{ remaining time.Duration }
+
+func (d *deadlineRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	d.remaining = 0
+	if deadline, ok := req.Context().Deadline(); ok {
+		d.remaining = time.Until(deadline)
+	}
+	return nil, errors.New("no answer")
+}
+
+// A server that accepts a connection and never answers ends the command rather
+// than holding it, and a route that waits at the server's door is given longer.
+func TestEveryRequestCarriesADeadline(t *testing.T) {
+	recorder := &deadlineRecorder{}
+	client := New("http://ypl.example", &http.Client{Transport: recorder})
+	short, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	for _, c := range []struct {
+		name string
+		call func() error
+		want time.Duration
+	}{
+		{"a plain read", func() error { _, err := client.ListPlaylists(context.Background()); return err }, requestTimeout},
+		{"a caller's own deadline", func() error { _, err := client.ListPlaylists(short); return err }, time.Second},
+		{"a transcript", func() error { _, err := client.ReadTranscript(context.Background(), "abc", ""); return err }, doorAnswerWithin},
+		{"the watch history", func() error { _, err := client.History(context.Background(), 5); return err }, doorAnswerWithin},
+		{"a cookie jar", func() error { _, err := client.SetSession(context.Background(), "jar"); return err }, doorAnswerWithin},
+	} {
+		if err := c.call(); err == nil {
+			t.Errorf("%s: want the transport's error", c.name)
+		}
+		if recorder.remaining > c.want || recorder.remaining < c.want/2 {
+			t.Errorf("%s was given %s, want about %s", c.name, recorder.remaining, c.want)
+		}
+	}
 }
 
 // This is what the package exists for: a CLI older than the server it is

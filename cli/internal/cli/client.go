@@ -29,6 +29,10 @@ var errNeedsLogin = errors.New("not logged in")
 // in TRACEPARENT, TRACESTATE and BAGGAGE, so the server's span for it sits
 // under whatever ran the CLI. The token source reaches the identity provider
 // through a client of its own, so the provider is sent neither.
+//
+// The client sets no Timeout, because that would also bound reading an answer,
+// and a yt-dlp run's answer streams for hours. api.Client puts a deadline on
+// each request instead.
 func newAPIClient(ctx context.Context) (*api.Client, error) {
 	deployment, err := config.Load(ctx, apiOverride)
 	if err != nil {
