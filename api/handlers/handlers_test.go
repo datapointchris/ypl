@@ -20,6 +20,7 @@ import (
 
 	"github.com/datapointchris/ypl/api/store"
 	"github.com/datapointchris/ypl/api/store/generated"
+	"github.com/datapointchris/ypl/api/store/storetest"
 	"github.com/datapointchris/ypl/api/wire"
 	"github.com/datapointchris/ypl/api/youtube"
 )
@@ -41,11 +42,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "api.db"))
-	if err != nil {
-		t.Fatalf("open the store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	f := &fixture{st: st, mux: http.NewServeMux(), logs: &bytes.Buffer{}, now: arrival, youtube: newFakeYouTube()}
 	f.h = New(st, f.youtube, Sync{Interval: 5 * time.Minute}, "dev", slog.New(slog.NewTextHandler(f.logs, nil)))
 	f.h.now = func() time.Time { return f.now }
@@ -112,7 +109,7 @@ func (f *fixture) withLibrary(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
 	videos := []generated.SeedVideoParams{
-		{VideoID: "a", Title: "Zebra", ChannelTitle: "One", DurationSeconds: known(3600), Description: text("A long set"), UploadDate: text("2020-01-01"), EnrichedTs: text("2026-01-01T00:00:00Z")},
+		{VideoID: "a", Title: "Zebra", ChannelTitle: "One", DurationSeconds: known(3600), Description: text("A long set"), UploadDate: text("2020-01-01"), EnrichedTs: at("2026-01-01T00:00:00Z")},
 		{VideoID: "b", Title: "apple", ChannelTitle: "Two", DurationSeconds: known(1800), UploadDate: text("2022-05-01")},
 		{VideoID: "c", Title: "Évora", ChannelTitle: "Two"},
 		{VideoID: "e", Title: "Aardvark", ChannelTitle: "Three", DurationSeconds: known(1800)},
@@ -187,6 +184,16 @@ func text(s string) sql.NullString {
 	return sql.NullString{String: s, Valid: true}
 }
 
+// at is the time written as an RFC 3339 timestamp, as a column that may be NULL
+// holds it.
+func at(written string) sql.NullTime {
+	t, err := time.Parse(time.RFC3339, written)
+	if err != nil {
+		panic(err)
+	}
+	return sql.NullTime{Time: t, Valid: true}
+}
+
 // closedStoreCause is the error st fails with once closed, beneath the store's
 // own wrapping, which is what a handler's log carries as the cause of a 500.
 func closedStoreCause(t *testing.T, st *store.Store) string {
@@ -200,7 +207,7 @@ func closedStoreCause(t *testing.T, st *store.Store) string {
 
 func TestAFailedStoreReadIsA500ThatLogsItsCause(t *testing.T) {
 	f := newFixture(t)
-	_ = f.st.Close()
+	f.st.Close()
 	cause := closedStoreCause(t, f.st)
 
 	rec := f.get("/api/v1/playlists")

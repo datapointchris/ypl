@@ -1,9 +1,27 @@
 version: "2"
 sql:
-  - engine: "sqlite"
+  - engine: "postgresql"
     queries: "queries.sql"
     schema: "migrations"
     gen:
       go:
         package: "generated"
         out: "generated"
+        sql_package: "pgx/v5"
+        # The rest of the API holds database/sql's null types, which pgx scans
+        # and sends through sql.Scanner and driver.Valuer, and a time as UTC.
+        overrides:
+          - db_type: "text"
+            nullable: true
+            go_type: "database/sql.NullString"
+          - db_type: "pg_catalog.int8"
+            nullable: true
+            go_type: "database/sql.NullInt64"
+          - db_type: "pg_catalog.bool"
+            nullable: true
+            go_type: "database/sql.NullBool"
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+          - db_type: "timestamptz"
+            nullable: true
+            go_type: "database/sql.NullTime"

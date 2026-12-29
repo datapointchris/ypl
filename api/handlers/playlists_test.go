@@ -54,8 +54,8 @@ type wireVideoSummary struct {
 	TrackCount      int64   `json:"track_count"`
 }
 
-// Their bytes order the titles Alpha, zulu, Écoute, and SQLite's NOCASE, which
-// folds only ASCII, orders them the same way.
+// Their bytes order the titles Alpha, zulu, Écoute, and so does an ORDER BY
+// under the C collation, so only the Unicode collation in Go passes.
 func TestPlaylistsListByTitleWithTheirCounts(t *testing.T) {
 	f := newFixture(t)
 	f.withLibrary(t)

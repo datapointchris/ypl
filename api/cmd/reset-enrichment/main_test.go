@@ -5,28 +5,27 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/datapointchris/ypl/api/store"
 	"github.com/datapointchris/ypl/api/store/generated"
+	"github.com/datapointchris/ypl/api/store/storetest"
 )
+
+// read is when enrichment last read each video newStore holds.
+var read = time.Date(2026, 9, 17, 0, 0, 0, 0, time.UTC)
 
 // newStore is a store holding vheld, which enrichment has stopped reading, and
 // vlater, which it reads again at the stored time.
 func newStore(t *testing.T) *store.Store {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "api.db"))
-	if err != nil {
-		t.Fatalf("open the store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-
-	err = st.InTx(ctx, func(tx *store.Tx) error {
-		for video, retry := range map[string]sql.NullString{
+	st := storetest.Open(t)
+	err := st.InTx(ctx, func(tx *store.Tx) error {
+		for video, retry := range map[string]sql.NullTime{
 			"vheld":  {},
-			"vlater": {String: "2026-09-18T00:00:00Z", Valid: true},
+			"vlater": {Time: read.Add(24 * time.Hour), Valid: true},
 		} {
 			if err := tx.UpsertAvailableVideo(ctx, generated.UpsertAvailableVideoParams{VideoID: video, Title: video, ChannelTitle: "Channel"}); err != nil {
 				return err
@@ -34,12 +33,12 @@ func newStore(t *testing.T) *store.Store {
 			if _, err := tx.SetVideoEnrichment(ctx, generated.SetVideoEnrichmentParams{
 				VideoID:     video,
 				Description: sql.NullString{Valid: true},
-				EnrichedTs:  sql.NullString{String: "2026-09-17T00:00:00Z", Valid: true},
+				EnrichedTs:  sql.NullTime{Time: read, Valid: true},
 			}); err != nil {
 				return err
 			}
 			failure := generated.UpsertEnrichFailureParams{
-				VideoID: video, AttemptedTs: "2026-09-17T00:00:00Z", Reason: "sign in to confirm your age", Attempts: 6, RetryTs: retry,
+				VideoID: video, AttemptedTs: read, Reason: "sign in to confirm your age", Attempts: 6, RetryTs: retry,
 			}
 			if err := tx.UpsertEnrichFailure(ctx, failure); err != nil {
 				return err

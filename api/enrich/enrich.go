@@ -191,17 +191,13 @@ func (e *Enricher) Run(ctx context.Context) error {
 // start of the latest read the store records, or none when it records none.
 func (e *Enricher) sinceLatestRead(ctx context.Context) (time.Duration, error) {
 	started, err := e.store.Queries.LatestVideoReadStarted(ctx)
-	if err != nil {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return 0, nil
+	case err != nil:
 		return 0, fmt.Errorf("read when the latest read of a video began: %w", err)
 	}
-	if started == "" {
-		return 0, nil
-	}
-	at, err := time.Parse(time.RFC3339, started)
-	if err != nil {
-		return 0, fmt.Errorf("read when the latest read of a video began, %q: %w", started, err)
-	}
-	return max(0, at.Add(e.pace()).Sub(e.now())), nil
+	return max(0, started.Add(e.pace()).Sub(e.now())), nil
 }
 
 // pace is the wait between two reads: Pace, and up to Pace again at random.
@@ -219,7 +215,7 @@ func (e *Enricher) step(ctx context.Context) time.Duration {
 	}
 	e.tally.setPaused(false)
 	ids, err := e.store.Queries.ListVideosToEnrich(ctx, generated.ListVideosToEnrichParams{
-		Now:       sql.NullString{String: store.Timestamp(now), Valid: true},
+		Now:       store.NullTime(now),
 		MaxVideos: 1,
 	})
 	switch {
@@ -260,7 +256,7 @@ func (e *Enricher) failed(err error) time.Duration {
 // turns a read away for a pause, no read was made, and the video is untouched.
 func (e *Enricher) read(ctx context.Context, id string) (Report, error) {
 	err := e.store.InTx(ctx, func(tx *store.Tx) error {
-		return tx.RecordVideoReadStarted(ctx, generated.RecordVideoReadStartedParams{VideoID: id, StartedTs: store.Timestamp(e.now())})
+		return tx.RecordVideoReadStarted(ctx, generated.RecordVideoReadStartedParams{VideoID: id, StartedTs: store.Time(e.now())})
 	})
 	if err != nil {
 		return Report{}, fmt.Errorf("record the start of the read of %s: %w", id, err)
@@ -311,7 +307,7 @@ func (e *Enricher) storeVideo(ctx context.Context, video ytdlp.Video) (int, erro
 			DurationSeconds: sql.NullInt64{Int64: video.DurationSeconds, Valid: video.DurationSeconds > 0},
 			Description:     sql.NullString{String: video.Description, Valid: true},
 			UploadDate:      sql.NullString{String: video.UploadDate, Valid: video.UploadDate != ""},
-			EnrichedTs:      sql.NullString{String: store.Timestamp(now), Valid: true},
+			EnrichedTs:      store.NullTime(now),
 		})
 		switch {
 		case err != nil:
@@ -384,9 +380,9 @@ func holdBack(ctx context.Context, tx *store.Tx, id string, cause error, decided
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
-	failure := generated.UpsertEnrichFailureParams{VideoID: id, AttemptedTs: store.Timestamp(now), Reason: cause.Error(), Attempts: attempts}
+	failure := generated.UpsertEnrichFailureParams{VideoID: id, AttemptedTs: store.Time(now), Reason: cause.Error(), Attempts: attempts}
 	if decided == readAgain && attempts < MaxAttempts {
-		failure.RetryTs = sql.NullString{String: store.Timestamp(now.Add(retryAfter(attempts))), Valid: true}
+		failure.RetryTs = store.NullTime(now.Add(retryAfter(attempts)))
 	}
 	return tx.UpsertEnrichFailure(ctx, failure)
 }

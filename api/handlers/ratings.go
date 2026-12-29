@@ -138,7 +138,7 @@ func (h *Handlers) createRating(w http.ResponseWriter, r *http.Request) {
 		}
 		n, err := tx.InsertRating(ctx, generated.InsertRatingParams{
 			RatingID: body.ID, VideoID: body.VideoID, Kind: body.Kind, Message: message,
-			PositionSeconds: position, IsPositionEstimated: position.Valid && body.PositionEstimated, RatedTs: store.Timestamp(h.now()),
+			PositionSeconds: position, IsPositionEstimated: position.Valid && body.PositionEstimated, RatedTs: store.Time(h.now()),
 		})
 		if err != nil {
 			return err
@@ -260,7 +260,7 @@ func (h *Handlers) listRatings(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return paramRow(err, referenceError{name: "starting_after", value: after})
 			}
-			params.BeforeTs = sql.NullString{String: cursor.RatedTs, Valid: true}
+			params.BeforeTs = sql.NullTime{Time: cursor.RatedTs, Valid: true}
 			params.BeforeID = sql.NullString{String: cursor.RatingID, Valid: true}
 		}
 		rows, err := q.ListRatings(ctx, params)
@@ -345,7 +345,7 @@ func tagsByRating(rows []generated.ListRatingTagsRow) map[string][]string {
 func ratingFrom(row generated.ListRatingsRow, tags map[string][]string) rating {
 	return rating{
 		ID:                row.RatingID,
-		RatedTs:           row.RatedTs,
+		RatedTs:           store.Timestamp(row.RatedTs),
 		Kind:              row.Kind,
 		Message:           nullableText(row.Message),
 		PositionSeconds:   nullableInt(row.PositionSeconds),

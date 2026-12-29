@@ -473,3 +473,12 @@ func nullableText(v sql.NullString) *string {
 	}
 	return &v.String
 }
+
+// nullableTimestamp is v as the API writes a time that may be absent.
+func nullableTimestamp(v sql.NullTime) *string {
+	if !v.Valid {
+		return nil
+	}
+	written := store.Timestamp(v.Time)
+	return &written
+}

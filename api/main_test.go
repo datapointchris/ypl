@@ -33,6 +33,7 @@ import (
 	"github.com/datapointchris/ypl/api/handlers"
 	"github.com/datapointchris/ypl/api/reconcile"
 	"github.com/datapointchris/ypl/api/store"
+	"github.com/datapointchris/ypl/api/store/storetest"
 	"github.com/datapointchris/ypl/api/tracing"
 	"github.com/datapointchris/ypl/api/wire"
 )
@@ -43,6 +44,7 @@ const serveChild = "YPL_API_TEST_SERVE"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(serveChild) == "1" {
+		os.Args = os.Args[:1]
 		main()
 		return
 	}
@@ -321,11 +323,7 @@ var (
 
 func apiHandler(t *testing.T, gate tokenGate) http.Handler {
 	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "api.db"))
-	if err != nil {
-		t.Fatalf("open the store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	return handler(handlers.New(st, nil, handlers.Sync{}, "dev", slog.Default()), gate, goapiauth.ProtectedResourceMetadata{Resource: "https://ypl.test", Issuer: "https://id.test"})
 }
 
@@ -512,13 +510,13 @@ type child struct {
 	cmd      *exec.Cmd
 	logs     *bufio.Scanner
 	port     string
-	database string
+	database store.Login
 	client   *http.Client
 }
 
 func startChild(t *testing.T, issuer string, env ...string) *child {
 	t.Helper()
-	database := filepath.Join(t.TempDir(), "api.db")
+	database := storetest.Login(t)
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
 	// The credentials are placeholders, and every request the sync makes goes to
 	// a proxy port nothing listens on, so no request leaves the machine. The
@@ -526,10 +524,11 @@ func startChild(t *testing.T, issuer string, env ...string) *child {
 	// service configured to read videos needs a yt-dlp to read them with, and
 	// this test binary stands in for one: the store holds no video, so
 	// enrichment reads none and never runs it.
-	cmd.Env = append(os.Environ(), serveChild+"=1", "PORT=0", "YPL_DATABASE_PATH="+database,
+	cmd.Env = append(os.Environ(), serveChild+"=1", "PORT=0",
 		"YOUTUBE_CLIENT_ID=id", "YOUTUBE_CLIENT_SECRET=secret", "YOUTUBE_REFRESH_TOKEN=token",
 		"OIDC_ISSUER="+issuer, "YPL_YTDLP_PATH="+os.Args[0],
 		"HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "NO_PROXY=")
+	cmd.Env = append(cmd.Env, storetest.Env(database)...)
 	cmd.Env = append(cmd.Env, env...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -617,11 +616,11 @@ func TestAProviderDownAtStartLeavesTheServiceServing(t *testing.T) {
 
 	// YouTube is unreachable too, so the sync's first run records a failure,
 	// which is what shows it ran.
-	st, err := store.Open(context.Background(), c.database)
+	st, err := store.Open(context.Background(), c.database, "test")
 	if err != nil {
 		t.Fatalf("open the child's store: %v", err)
 	}
-	defer func() { _ = st.Close() }()
+	defer st.Close()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		runs, err := st.Queries.ListNewestSyncRuns(context.Background(), 1)

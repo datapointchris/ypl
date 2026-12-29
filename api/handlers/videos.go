@@ -203,7 +203,7 @@ func (h *Handlers) listVideos(w http.ResponseWriter, r *http.Request) {
 				ChannelTitle:    row.ChannelTitle,
 				DurationSeconds: nullableInt(row.DurationSeconds),
 				UploadDate:      nullableText(row.UploadDate),
-				EnrichedTs:      nullableText(row.EnrichedTs),
+				EnrichedTs:      nullableTimestamp(row.EnrichedTs),
 				TrackCount:      row.TrackCount,
 			}}
 			opinions.fill(&v)
@@ -388,7 +388,7 @@ func (h *Handlers) showVideo(w http.ResponseWriter, r *http.Request) {
 				DurationSeconds: nullableInt(stored.DurationSeconds),
 				UploadDate:      nullableText(stored.UploadDate),
 				IsUnavailable:   stored.IsUnavailable,
-				EnrichedTs:      nullableText(stored.EnrichedTs),
+				EnrichedTs:      nullableTimestamp(stored.EnrichedTs),
 				TrackCount:      int64(len(tracks)),
 			},
 			Artists:   orEmpty(groupArtists(artists, c)[id]),

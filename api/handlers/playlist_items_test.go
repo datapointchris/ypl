@@ -241,7 +241,7 @@ func TestAStoreFailureStoringAnEditIsAnInternalError(t *testing.T) {
 	f.withLibrary(t)
 	before := f.etag(t, "PLA")
 	f.youtube.videos["newvid"] = youtube.Video{ID: "newvid", Title: "New", ChannelTitle: "Six", Privacy: "public"}
-	f.youtube.beforeVideos = func() { _ = f.st.Close() }
+	f.youtube.beforeVideos = func() { f.st.Close() }
 
 	refused(t, f.editItems("PLA", []string{"newvid", "a"}, before), http.StatusInternalServerError, wire.CodeInternal)
 	if cause := closedStoreCause(t, f.st); !strings.Contains(f.logs.String(), cause) {

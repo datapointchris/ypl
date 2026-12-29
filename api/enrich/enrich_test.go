@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/datapointchris/ypl/api/store"
 	"github.com/datapointchris/ypl/api/store/generated"
+	"github.com/datapointchris/ypl/api/store/storetest"
 	"github.com/datapointchris/ypl/api/tracklist"
 	"github.com/datapointchris/ypl/api/ytdlp"
 )
@@ -78,11 +78,7 @@ var testLimits = Limits{Pace: 10 * time.Second}
 func newFixture(t *testing.T, videos ...string) *fixture {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "api.db"))
-	if err != nil {
-		t.Fatalf("open the store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	f := &fixture{st: st, reader: &fakeReader{answers: map[string]error{}, videos: map[string]ytdlp.Video{}}, clock: start}
 	f.reader.now = func() time.Time { return f.clock }
 	f.e = New(st, f.reader, testLimits, NewTally())
@@ -91,7 +87,7 @@ func newFixture(t *testing.T, videos ...string) *fixture {
 		f.waited = append(f.waited, d)
 		return f.waitErr
 	}
-	err = st.InTx(ctx, func(tx *store.Tx) error {
+	err := st.InTx(ctx, func(tx *store.Tx) error {
 		for _, playlist := range []string{"PLA", "PLB"} {
 			if err := tx.UpsertPlaylist(ctx, generated.UpsertPlaylistParams{PlaylistID: playlist, Title: playlist, Privacy: "private"}); err != nil {
 				return err
@@ -182,7 +178,7 @@ func TestAReadStoresWhatItReportsAndItsTracklist(t *testing.T) {
 	}
 	ctx := context.Background()
 	video, err := f.st.Queries.GetVideo(ctx, "vchapters")
-	if err != nil || video.DurationSeconds.Int64 != 754 || video.UploadDate.String != "2023-01-11" || video.EnrichedTs.String != store.Timestamp(start) || video.Title != "Video vchapters" {
+	if err != nil || video.DurationSeconds.Int64 != 754 || video.UploadDate.String != "2023-01-11" || !video.EnrichedTs.Time.Equal(start) || video.Title != "Video vchapters" {
 		t.Fatalf("vchapters = %+v, %v, want its duration, upload date and enriched time stored and its title kept", video, err)
 	}
 	for id, want := range map[string]struct {
@@ -217,7 +213,7 @@ func TestAReadStoresWhatItReportsAndItsTracklist(t *testing.T) {
 		t.Fatalf("the next run read %d videos, want none", again.Reads)
 	}
 	failure, failed := f.failure(t, "vnone")
-	if !failed || failure.Attempts != 1 || failure.RetryTs.String != store.Timestamp(start.Add(firstRetry)) {
+	if !failed || failure.Attempts != 1 || !failure.RetryTs.Time.Equal(start.Add(firstRetry)) {
 		t.Fatalf("mark on vnone = %+v, %v, want one attempt read again in %v, since a tracklist may be posted later", failure, failed, firstRetry)
 	}
 }
@@ -317,7 +313,7 @@ func TestAVideoClosedToReadingIsNeverReadAgainAndFailsNothing(t *testing.T) {
 		t.Fatalf("report %+v, want va read and found unreadable with no failure", report)
 	}
 	failure, failed := f.failure(t, "va")
-	if !failed || failure.RetryTs.Valid || failure.Attempts != 1 || failure.AttemptedTs != store.Timestamp(start) {
+	if !failed || failure.RetryTs.Valid || failure.Attempts != 1 || !failure.AttemptedTs.Equal(start) {
 		t.Fatalf("failure of va = %+v, %v, want one attempt held back for good", failure, failed)
 	}
 	f.clock = start.Add(365 * 24 * time.Hour)
@@ -337,7 +333,7 @@ func TestAFailedReadWaitsLongerEachTime(t *testing.T) {
 		t.Fatalf("report %+v, want va's failure", report)
 	}
 	failure, _ := f.failure(t, "va")
-	if failure.Attempts != 1 || failure.RetryTs.String != store.Timestamp(start.Add(6*time.Hour)) || failure.Reason != cause.Error() {
+	if failure.Attempts != 1 || !failure.RetryTs.Time.Equal(start.Add(6*time.Hour)) || failure.Reason != cause.Error() {
 		t.Fatalf("failure of va = %+v, want one attempt retried 6 hours on with its reason", failure)
 	}
 	f.clock = start.Add(6*time.Hour - time.Second)
@@ -346,7 +342,7 @@ func TestAFailedReadWaitsLongerEachTime(t *testing.T) {
 	}
 	f.clock = start.Add(6 * time.Hour)
 	f.run(t)
-	if failure, _ := f.failure(t, "va"); failure.Attempts != 2 || failure.RetryTs.String != store.Timestamp(f.clock.Add(12*time.Hour)) {
+	if failure, _ := f.failure(t, "va"); failure.Attempts != 2 || !failure.RetryTs.Time.Equal(f.clock.Add(12*time.Hour)) {
 		t.Fatalf("failure of va = %+v, want two attempts retried 12 hours on", failure)
 	}
 	delete(f.reader.answers, "va")

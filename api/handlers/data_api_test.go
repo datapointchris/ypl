@@ -127,7 +127,7 @@ func TestADeleteTheDayCannotAffordWaitsForThePacificReset(t *testing.T) {
 	api := &fakeDataAPI{}
 	f.h.CallDataAPIWith(api)
 	err := f.st.Queries.InsertServiceCall(context.Background(), generated.InsertServiceCallParams{
-		ClientID: "ypl-svc-other", Method: youtube.MethodPlaylistItemsDelete, SentTs: store.Timestamp(arrival),
+		ClientID: "ypl-svc-other", Method: youtube.MethodPlaylistItemsDelete, SentTs: store.Time(arrival),
 		QuotaDate: youtube.QuotaDate(arrival), Requests: 176, Units: 8_800,
 	})
 	if err != nil {

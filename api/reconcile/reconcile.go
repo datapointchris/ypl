@@ -430,7 +430,7 @@ func (run *run) sync(job Job) error {
 		return err
 	}
 	if err := run.store.Queries.SetPlaylistReadTs(run.ctx, generated.SetPlaylistReadTsParams{
-		PlaylistID: job.Playlist, ReadTs: sql.NullString{String: store.Timestamp(takenAt), Valid: true},
+		PlaylistID: job.Playlist, ReadTs: store.NullTime(takenAt),
 	}); err != nil {
 		return err
 	}
@@ -916,8 +916,8 @@ func (run *run) record() (Report, error) {
 	ctx := context.WithoutCancel(run.ctx)
 	err := run.store.InTx(ctx, func(tx *store.Tx) error {
 		id, err := tx.InsertSyncRun(ctx, generated.InsertSyncRunParams{
-			StartedTs:          store.Timestamp(run.started),
-			FinishedTs:         store.Timestamp(run.now()),
+			StartedTs:          store.Time(run.started),
+			FinishedTs:         store.Time(run.now()),
 			QuotaDate:          run.date,
 			Outcome:            rep.Outcome,
 			Playlists:          int64(rep.Playlists),

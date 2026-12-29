@@ -11,8 +11,9 @@
 //	go run ./cmd/reset-enrichment            # what is held back, and why
 //	go run ./cmd/reset-enrichment -clear     # put all of it back in the queue
 //
-// It reads the same database the server does, at YPL_DATABASE_PATH or the default
-// path. Clearing forgets how many reads each video has had, so a video put back
+// It logs in to the database the server stores in, as the POSTGRES_HOST,
+// POSTGRES_PORT, POSTGRES_USERNAME, POSTGRES_PASSWORD and POSTGRES_DB the server
+// reads, in its pod or with the same values on a desk. Clearing forgets how many reads each video has had, so a video put back
 // is read again from the first retry wait.
 //
 // It prints the held-back videos as JSON on stdout, exits 0 and on -h, 2 on a
@@ -86,15 +87,15 @@ func run(ctx context.Context, args []string, stdout, usage io.Writer) error {
 		return fmt.Errorf("%w: reset-enrichment takes no arguments, and was given %q", ErrUsage, flags.Args())
 	}
 
-	path, err := store.Path()
+	login, err := store.LoginFromEnv()
 	if err != nil {
 		return err
 	}
-	st, err := store.Open(ctx, path)
+	st, err := store.Open(ctx, login, "reset-enrichment")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = st.Close() }()
+	defer st.Close()
 	return reset(ctx, st, *clear, stdout)
 }
 
@@ -110,7 +111,7 @@ func reset(ctx context.Context, st *store.Store, clear bool, stdout io.Writer) e
 	for _, row := range rows {
 		rep.Held = append(rep.Held, held{
 			VideoID:     row.VideoID,
-			AttemptedTs: row.AttemptedTs,
+			AttemptedTs: store.Timestamp(row.AttemptedTs),
 			Attempts:    row.Attempts,
 			Reason:      row.Reason,
 		})

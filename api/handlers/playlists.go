@@ -185,7 +185,7 @@ func readPlaylist(ctx context.Context, q *generated.Queries, id string) (playlis
 				DurationSeconds: nullableInt(row.DurationSeconds),
 				UploadDate:      nullableText(row.UploadDate),
 				IsUnavailable:   row.IsUnavailable,
-				EnrichedTs:      nullableText(row.EnrichedTs),
+				EnrichedTs:      nullableTimestamp(row.EnrichedTs),
 				TrackCount:      row.TrackCount,
 			},
 		}

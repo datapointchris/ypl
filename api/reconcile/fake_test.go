@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/datapointchris/ypl/api/store"
+	"github.com/datapointchris/ypl/api/store/storetest"
 	"github.com/datapointchris/ypl/api/youtube"
 )
 
@@ -419,15 +419,11 @@ func (c *clock) Now() time.Time { return c.now }
 // start is 08:00 in the morning, Pacific, on 2026-09-17.
 var start = time.Date(2026, 9, 17, 15, 0, 0, 0, time.UTC)
 
-// newRunner is a store in a temporary directory and a runner over it and f,
-// running hourly on the clock it returns.
+// newRunner is a store of the test's own and a runner over it and f, running
+// hourly on the clock it returns.
 func newRunner(t *testing.T, f *fakeChannel) (*Runner, *store.Store, *clock) {
 	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "api.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	c := &clock{now: start}
 	r := NewRunner(st, f, nil, nil, time.Hour)
 	r.now = c.Now

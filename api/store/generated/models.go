@@ -6,6 +6,7 @@ package generated
 
 import (
 	"database/sql"
+	"time"
 )
 
 type BaseItem struct {
@@ -23,23 +24,23 @@ type DeletedPlay struct {
 
 type EnrichFailure struct {
 	VideoID     string
-	AttemptedTs string
+	AttemptedTs time.Time
 	Reason      string
 	Attempts    int64
-	RetryTs     sql.NullString
+	RetryTs     sql.NullTime
 }
 
 type LatestVideoRead struct {
 	LatestID  int64
 	VideoID   string
-	StartedTs string
+	StartedTs time.Time
 }
 
 type Play struct {
 	PlayID   string
 	Handle   int64
 	VideoID  string
-	PlayedTs string
+	PlayedTs time.Time
 }
 
 type Playlist struct {
@@ -51,7 +52,7 @@ type Playlist struct {
 	Sort              string
 	UnansweredWriteID sql.NullInt64
 	RefusedWriteID    sql.NullInt64
-	ReadTs            sql.NullString
+	ReadTs            sql.NullTime
 	ReadItemCount     sql.NullInt64
 }
 
@@ -80,7 +81,7 @@ type Rating struct {
 	VideoID             string
 	Kind                string
 	Message             sql.NullString
-	RatedTs             string
+	RatedTs             time.Time
 	PositionSeconds     sql.NullInt64
 	IsPositionEstimated bool
 }
@@ -107,8 +108,8 @@ type SyncOutcome struct {
 
 type SyncRun struct {
 	RunID              int64
-	StartedTs          string
-	FinishedTs         string
+	StartedTs          time.Time
+	FinishedTs         time.Time
 	QuotaDate          string
 	Outcome            string
 	Playlists          int64
@@ -161,14 +162,14 @@ type Video struct {
 	Description     sql.NullString
 	UploadDate      sql.NullString
 	IsUnavailable   bool
-	EnrichedTs      sql.NullString
+	EnrichedTs      sql.NullTime
 }
 
 type YoutubeServiceCall struct {
 	CallID    int64
 	ClientID  string
 	Method    string
-	SentTs    string
+	SentTs    time.Time
 	QuotaDate string
 	Requests  int64
 	Units     int64
@@ -178,9 +179,9 @@ type YoutubeServiceCall struct {
 type YoutubeSession struct {
 	SessionID     int64
 	CookieJar     string
-	StoredTs      string
-	LastOkTs      sql.NullString
-	LastRefusedTs sql.NullString
+	StoredTs      time.Time
+	LastOkTs      sql.NullTime
+	LastRefusedTs sql.NullTime
 	LastError     sql.NullString
 }
 
@@ -188,10 +189,10 @@ type YoutubeWrite struct {
 	WriteID    int64
 	Method     string
 	PlaylistID sql.NullString
-	SentTs     string
+	SentTs     time.Time
 	QuotaDate  string
 	Outcome    string
-	SettledTs  sql.NullString
+	SettledTs  sql.NullTime
 	Requests   sql.NullInt64
 	Units      sql.NullInt64
 	Error      sql.NullString
@@ -215,8 +216,8 @@ type YoutubeWriteOutcome struct {
 
 type YtdlpPause struct {
 	PauseID  int64
-	PausedTs string
-	UntilTs  string
+	PausedTs time.Time
+	UntilTs  time.Time
 	Cause    string
 	Error    string
 }

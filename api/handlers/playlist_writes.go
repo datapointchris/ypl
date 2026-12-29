@@ -40,8 +40,8 @@ const (
 	// rename merges onto, or the write, with the pauses and attempts of an
 	// update YouTube aborts.
 	youtubeTimeout = 15 * time.Second
-	// recordTimeout bounds each store step of a playlist write. SQLite lets a
-	// step wait up to 5 seconds for the write lock.
+	// recordTimeout bounds each store step of a playlist write, the wait
+	// behind other write transactions for the store's write lock included.
 	recordTimeout = 5 * time.Second
 )
 

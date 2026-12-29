@@ -18,8 +18,8 @@ const (
 	// youtubeTimeout bounds one push write's request to YouTube, with the
 	// pauses and attempts of an insert YouTube aborts.
 	youtubeTimeout = 15 * time.Second
-	// recordTimeout bounds each store step of a push write. SQLite lets a step
-	// wait up to 5 seconds for the write lock.
+	// recordTimeout bounds each store step of a push write, the wait behind
+	// other write transactions for the store's write lock included.
 	recordTimeout = 5 * time.Second
 )
 

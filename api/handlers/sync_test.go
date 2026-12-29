@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/datapointchris/ypl/api/store"
 	"github.com/datapointchris/ypl/api/store/generated"
@@ -94,8 +95,8 @@ func (f *fixture) withRuns(t *testing.T) {
 	err := f.st.InTx(ctx, func(tx *store.Tx) error {
 		for i, r := range runs {
 			id, err := tx.InsertSyncRun(ctx, generated.InsertSyncRunParams{
-				StartedTs:          "2026-09-17T10:00:00Z",
-				FinishedTs:         "2026-09-17T10:00:05Z",
+				StartedTs:          time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC),
+				FinishedTs:         time.Date(2026, 9, 17, 10, 0, 5, 0, time.UTC),
 				QuotaDate:          "2026-09-17",
 				Outcome:            r.outcome,
 				Playlists:          int64(36 + i),
@@ -181,7 +182,7 @@ func TestSyncRunsDefaultToAPageOfTwenty(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	for range 21 {
-		run := generated.InsertSyncRunParams{StartedTs: "2026-09-17T10:00:00Z", FinishedTs: "2026-09-17T10:00:05Z", QuotaDate: "2026-09-17", Outcome: store.OutcomeOK}
+		run := generated.InsertSyncRunParams{StartedTs: time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC), FinishedTs: time.Date(2026, 9, 17, 10, 0, 5, 0, time.UTC), QuotaDate: "2026-09-17", Outcome: store.OutcomeOK}
 		if _, err := f.st.Queries.InsertSyncRun(ctx, run); err != nil {
 			t.Fatalf("insert run: %v", err)
 		}

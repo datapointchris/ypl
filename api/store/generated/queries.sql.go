@@ -8,12 +8,12 @@ package generated
 import (
 	"context"
 	"database/sql"
-	"strings"
+	"time"
 )
 
 const bumpRevision = `-- name: BumpRevision :execrows
 UPDATE playlists SET revision = revision + 1
-WHERE playlist_id = ?1 AND revision = ?2
+WHERE playlist_id = $1 AND revision = $2
 `
 
 type BumpRevisionParams struct {
@@ -24,11 +24,11 @@ type BumpRevisionParams struct {
 // Counts a change to the server's order of a playlist, and changes nothing
 // unless the playlist is at revision.
 func (q *Queries) BumpRevision(ctx context.Context, arg BumpRevisionParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, bumpRevision, arg.PlaylistID, arg.Revision)
+	result, err := q.db.Exec(ctx, bumpRevision, arg.PlaylistID, arg.Revision)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	return result.RowsAffected(), nil
 }
 
 const clearEnrichFailuresHeld = `-- name: ClearEnrichFailuresHeld :execrows
@@ -39,11 +39,11 @@ WHERE retry_ts IS NULL
 // Puts every video enrichment has stopped reading back in its queue, counting
 // its reads from nothing again.
 func (q *Queries) ClearEnrichFailuresHeld(ctx context.Context) (int64, error) {
-	result, err := q.db.ExecContext(ctx, clearEnrichFailuresHeld)
+	result, err := q.db.Exec(ctx, clearEnrichFailuresHeld)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	return result.RowsAffected(), nil
 }
 
 const countEnrichFailures = `-- name: CountEnrichFailures :one
@@ -51,7 +51,7 @@ SELECT count(*) FROM enrich_failures
 `
 
 func (q *Queries) CountEnrichFailures(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countEnrichFailures)
+	row := q.db.QueryRow(ctx, countEnrichFailures)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -60,20 +60,20 @@ func (q *Queries) CountEnrichFailures(ctx context.Context) (int64, error) {
 const countItemWritesAfter = `-- name: CountItemWritesAfter :one
 SELECT count(*) FROM youtube_writes
 WHERE
-    playlist_id = ?1
+    playlist_id = $1
     AND method IN ('playlistItems.insert', 'playlistItems.update', 'playlistItems.delete')
-    AND coalesce(settled_ts, sent_ts) > ?2
+    AND coalesce(settled_ts, sent_ts) > $2::TIMESTAMPTZ
 `
 
 type CountItemWritesAfterParams struct {
 	PlaylistID sql.NullString
-	After      sql.NullString
+	After      time.Time
 }
 
 // How many writes to the items of a playlist settled after after, or were sent
 // after it and have not settled.
 func (q *Queries) CountItemWritesAfter(ctx context.Context, arg CountItemWritesAfterParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countItemWritesAfter, arg.PlaylistID, arg.After)
+	row := q.db.QueryRow(ctx, countItemWritesAfter, arg.PlaylistID, arg.After)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -81,31 +81,31 @@ func (q *Queries) CountItemWritesAfter(ctx context.Context, arg CountItemWritesA
 
 const countLibrary = `-- name: CountLibrary :one
 SELECT
-    CAST((SELECT count(*) FROM playlists) AS INTEGER) AS playlists,
+    CAST((SELECT count(*) FROM playlists) AS BIGINT) AS playlists,
     CAST((
         SELECT count(*) FROM videos AS v
         WHERE EXISTS (SELECT 1 FROM playlist_entries AS pe WHERE pe.video_id = v.video_id)
-    ) AS INTEGER) AS videos,
+    ) AS BIGINT) AS videos,
     CAST((
         SELECT count(*) FROM videos AS v
         WHERE
-            v.is_unavailable = 1
+            v.is_unavailable
             AND EXISTS (SELECT 1 FROM playlist_entries AS pe WHERE pe.video_id = v.video_id)
-    ) AS INTEGER) AS unavailable_videos,
+    ) AS BIGINT) AS unavailable_videos,
     CAST((
         SELECT count(*) FROM videos AS v
         WHERE
             v.enriched_ts IS NOT NULL
             AND EXISTS (SELECT 1 FROM playlist_entries AS pe WHERE pe.video_id = v.video_id)
-    ) AS INTEGER) AS enriched_videos,
+    ) AS BIGINT) AS enriched_videos,
     CAST((
         SELECT count(*) FROM videos AS v
         WHERE
             EXISTS (SELECT 1 FROM tracks AS t WHERE t.video_id = v.video_id)
             AND EXISTS (SELECT 1 FROM playlist_entries AS pe WHERE pe.video_id = v.video_id)
-    ) AS INTEGER) AS videos_with_tracklist,
-    CAST((SELECT count(*) FROM tracks) AS INTEGER) AS tracks,
-    CAST((SELECT count(*) FROM plays) AS INTEGER) AS plays
+    ) AS BIGINT) AS videos_with_tracklist,
+    CAST((SELECT count(*) FROM tracks) AS BIGINT) AS tracks,
+    CAST((SELECT count(*) FROM plays) AS BIGINT) AS plays
 `
 
 type CountLibraryRow struct {
@@ -122,7 +122,7 @@ type CountLibraryRow struct {
 // unavailable, how many enrichment has read and how many hold a track, tracks
 // and plays the store holds.
 func (q *Queries) CountLibrary(ctx context.Context) (CountLibraryRow, error) {
-	row := q.db.QueryRowContext(ctx, countLibrary)
+	row := q.db.QueryRow(ctx, countLibrary)
 	var i CountLibraryRow
 	err := row.Scan(
 		&i.Playlists,
@@ -138,8 +138,8 @@ func (q *Queries) CountLibrary(ctx context.Context) (CountLibraryRow, error) {
 
 const countPlaylistPages = `-- name: CountPlaylistPages :one
 SELECT
-    CAST(count(*) AS INTEGER) AS playlists,
-    CAST(coalesce(sum(max(1, (counted.entries + 49) / 50)), 0) AS INTEGER) AS pages
+    CAST(count(*) AS BIGINT) AS playlists,
+    CAST(coalesce(sum(greatest(1, (counted.entries + 49) / 50)), 0) AS BIGINT) AS pages
 FROM (
     SELECT count(pe.entry_id) AS entries
     FROM playlists AS p
@@ -156,7 +156,7 @@ type CountPlaylistPagesRow struct {
 // How many playlists the store holds, and how many pages of 50 a read of every
 // one's items takes, an empty playlist taking one.
 func (q *Queries) CountPlaylistPages(ctx context.Context) (CountPlaylistPagesRow, error) {
-	row := q.db.QueryRowContext(ctx, countPlaylistPages)
+	row := q.db.QueryRow(ctx, countPlaylistPages)
 	var i CountPlaylistPagesRow
 	err := row.Scan(&i.Playlists, &i.Pages)
 	return i, err
@@ -164,12 +164,12 @@ func (q *Queries) CountPlaylistPages(ctx context.Context) (CountPlaylistPagesRow
 
 const countQuotaSpentRuns = `-- name: CountQuotaSpentRuns :one
 SELECT count(*) FROM sync_runs
-WHERE quota_date = ? AND outcome = 'quota_spent'
+WHERE quota_date = $1 AND outcome = 'quota_spent'
 `
 
 // How many runs on quota_date ended on YouTube's quota refusal.
 func (q *Queries) CountQuotaSpentRuns(ctx context.Context, quotaDate string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countQuotaSpentRuns, quotaDate)
+	row := q.db.QueryRow(ctx, countQuotaSpentRuns, quotaDate)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -180,7 +180,7 @@ SELECT count(*) FROM tracks
 `
 
 func (q *Queries) CountTracks(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countTracks)
+	row := q.db.QueryRow(ctx, countTracks)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -191,7 +191,7 @@ SELECT count(*) FROM videos
 `
 
 func (q *Queries) CountVideos(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countVideos)
+	row := q.db.QueryRow(ctx, countVideos)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -199,7 +199,7 @@ func (q *Queries) CountVideos(ctx context.Context) (int64, error) {
 
 const deleteBaseSpan = `-- name: DeleteBaseSpan :exec
 DELETE FROM base_items
-WHERE playlist_id = ?1 AND position >= ?2 AND position < ?3
+WHERE playlist_id = $1 AND position >= $2 AND position < $3
 `
 
 type DeleteBaseSpanParams struct {
@@ -211,67 +211,67 @@ type DeleteBaseSpanParams struct {
 // Deletes a playlist's base items from from_position up to, and not
 // including, to_position.
 func (q *Queries) DeleteBaseSpan(ctx context.Context, arg DeleteBaseSpanParams) error {
-	_, err := q.db.ExecContext(ctx, deleteBaseSpan, arg.PlaylistID, arg.FromPosition, arg.ToPosition)
+	_, err := q.db.Exec(ctx, deleteBaseSpan, arg.PlaylistID, arg.FromPosition, arg.ToPosition)
 	return err
 }
 
 const deleteEnrichFailure = `-- name: DeleteEnrichFailure :exec
 DELETE FROM enrich_failures
-WHERE video_id = ?
+WHERE video_id = $1
 `
 
 func (q *Queries) DeleteEnrichFailure(ctx context.Context, videoID string) error {
-	_, err := q.db.ExecContext(ctx, deleteEnrichFailure, videoID)
+	_, err := q.db.Exec(ctx, deleteEnrichFailure, videoID)
 	return err
 }
 
 const deleteEntries = `-- name: DeleteEntries :exec
 DELETE FROM playlist_entries
-WHERE playlist_id = ?
+WHERE playlist_id = $1
 `
 
 func (q *Queries) DeleteEntries(ctx context.Context, playlistID string) error {
-	_, err := q.db.ExecContext(ctx, deleteEntries, playlistID)
+	_, err := q.db.Exec(ctx, deleteEntries, playlistID)
 	return err
 }
 
 const deletePlay = `-- name: DeletePlay :exec
-DELETE FROM plays WHERE play_id = ?
+DELETE FROM plays WHERE play_id = $1
 `
 
 // Deletes a play.
 func (q *Queries) DeletePlay(ctx context.Context, playID string) error {
-	_, err := q.db.ExecContext(ctx, deletePlay, playID)
+	_, err := q.db.Exec(ctx, deletePlay, playID)
 	return err
 }
 
 const deletePlaylist = `-- name: DeletePlaylist :exec
 DELETE FROM playlists
-WHERE playlist_id = ?
+WHERE playlist_id = $1
 `
 
 func (q *Queries) DeletePlaylist(ctx context.Context, playlistID string) error {
-	_, err := q.db.ExecContext(ctx, deletePlaylist, playlistID)
+	_, err := q.db.Exec(ctx, deletePlaylist, playlistID)
 	return err
 }
 
 const deleteRating = `-- name: DeleteRating :exec
-DELETE FROM ratings WHERE rating_id = ?
+DELETE FROM ratings WHERE rating_id = $1
 `
 
 // Deletes a rating, and its tags with it.
 func (q *Queries) DeleteRating(ctx context.Context, ratingID string) error {
-	_, err := q.db.ExecContext(ctx, deleteRating, ratingID)
+	_, err := q.db.Exec(ctx, deleteRating, ratingID)
 	return err
 }
 
 const deleteTracks = `-- name: DeleteTracks :exec
 DELETE FROM tracks
-WHERE video_id = ?
+WHERE video_id = $1
 `
 
 func (q *Queries) DeleteTracks(ctx context.Context, videoID string) error {
-	_, err := q.db.ExecContext(ctx, deleteTracks, videoID)
+	_, err := q.db.Exec(ctx, deleteTracks, videoID)
 	return err
 }
 
@@ -284,11 +284,11 @@ WHERE video_id IN (SELECT video_id FROM enrich_failures WHERE retry_ts IS NULL)
 // queue passes over a video a read has reached that carries no mark, so this is
 // half of putting one back and ClearEnrichFailuresHeld is the other.
 func (q *Queries) ForgetReadsOfEnrichFailuresHeld(ctx context.Context) (int64, error) {
-	result, err := q.db.ExecContext(ctx, forgetReadsOfEnrichFailuresHeld)
+	result, err := q.db.Exec(ctx, forgetReadsOfEnrichFailuresHeld)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	return result.RowsAffected(), nil
 }
 
 const getEnrichFailure = `-- name: GetEnrichFailure :one
@@ -299,11 +299,11 @@ SELECT
     attempts,
     retry_ts
 FROM enrich_failures
-WHERE video_id = ?
+WHERE video_id = $1
 `
 
 func (q *Queries) GetEnrichFailure(ctx context.Context, videoID string) (EnrichFailure, error) {
-	row := q.db.QueryRowContext(ctx, getEnrichFailure, videoID)
+	row := q.db.QueryRow(ctx, getEnrichFailure, videoID)
 	var i EnrichFailure
 	err := row.Scan(
 		&i.VideoID,
@@ -340,13 +340,13 @@ SELECT
     is_enrichment_paused,
     probe_misses
 FROM sync_runs
-WHERE outcome = ?
+WHERE outcome = $1
 ORDER BY run_id DESC
 LIMIT 1
 `
 
 func (q *Queries) GetLatestSyncRunWithOutcome(ctx context.Context, outcome string) (SyncRun, error) {
-	row := q.db.QueryRowContext(ctx, getLatestSyncRunWithOutcome, outcome)
+	row := q.db.QueryRow(ctx, getLatestSyncRunWithOutcome, outcome)
 	var i SyncRun
 	err := row.Scan(
 		&i.RunID,
@@ -385,13 +385,13 @@ SELECT
     v.channel_title
 FROM plays AS pl
 INNER JOIN videos AS v ON pl.video_id = v.video_id
-WHERE pl.play_id = ?
+WHERE pl.play_id = $1
 `
 
 type GetPlayRow struct {
 	PlayID       string
 	Handle       int64
-	PlayedTs     string
+	PlayedTs     time.Time
 	VideoID      string
 	Title        string
 	ChannelTitle string
@@ -399,7 +399,7 @@ type GetPlayRow struct {
 
 // A play with its video.
 func (q *Queries) GetPlay(ctx context.Context, playID string) (GetPlayRow, error) {
-	row := q.db.QueryRowContext(ctx, getPlay, playID)
+	row := q.db.QueryRow(ctx, getPlay, playID)
 	var i GetPlayRow
 	err := row.Scan(
 		&i.PlayID,
@@ -422,13 +422,13 @@ SELECT
     v.channel_title
 FROM plays AS pl
 INNER JOIN videos AS v ON pl.video_id = v.video_id
-WHERE pl.handle = ?
+WHERE pl.handle = $1
 `
 
 type GetPlayByHandleRow struct {
 	PlayID       string
 	Handle       int64
-	PlayedTs     string
+	PlayedTs     time.Time
 	VideoID      string
 	Title        string
 	ChannelTitle string
@@ -436,7 +436,7 @@ type GetPlayByHandleRow struct {
 
 // The play with the handle, with its video.
 func (q *Queries) GetPlayByHandle(ctx context.Context, handle int64) (GetPlayByHandleRow, error) {
-	row := q.db.QueryRowContext(ctx, getPlayByHandle, handle)
+	row := q.db.QueryRow(ctx, getPlayByHandle, handle)
 	var i GetPlayByHandleRow
 	err := row.Scan(
 		&i.PlayID,
@@ -460,7 +460,7 @@ SELECT
     unanswered_write_id,
     refused_write_id
 FROM playlists
-WHERE playlist_id = ?
+WHERE playlist_id = $1
 `
 
 type GetPlaylistRow struct {
@@ -475,7 +475,7 @@ type GetPlaylistRow struct {
 }
 
 func (q *Queries) GetPlaylist(ctx context.Context, playlistID string) (GetPlaylistRow, error) {
-	row := q.db.QueryRowContext(ctx, getPlaylist, playlistID)
+	row := q.db.QueryRow(ctx, getPlaylist, playlistID)
 	var i GetPlaylistRow
 	err := row.Scan(
 		&i.PlaylistID,
@@ -497,7 +497,7 @@ SELECT
     unanswered_write_id,
     refused_write_id
 FROM playlists
-WHERE playlist_id = ?
+WHERE playlist_id = $1
 `
 
 type GetPlaylistStateRow struct {
@@ -510,7 +510,7 @@ type GetPlaylistStateRow struct {
 // The revision of the server's order of a playlist, how YouTube orders it, the
 // push write whose answer was lost, and the push write YouTube refused.
 func (q *Queries) GetPlaylistState(ctx context.Context, playlistID string) (GetPlaylistStateRow, error) {
-	row := q.db.QueryRowContext(ctx, getPlaylistState, playlistID)
+	row := q.db.QueryRow(ctx, getPlaylistState, playlistID)
 	var i GetPlaylistStateRow
 	err := row.Scan(
 		&i.Revision,
@@ -527,13 +527,13 @@ SELECT
     p.title,
     p.description,
     p.privacy,
-    CAST(count(pe.entry_id) AS INTEGER) AS item_count,
-    CAST(coalesce(sum(v.is_unavailable), 0) AS INTEGER) AS unavailable_count,
-    CAST(count(v.enriched_ts) AS INTEGER) AS enriched_count
+    CAST(count(pe.entry_id) AS BIGINT) AS item_count,
+    CAST(count(*) FILTER (WHERE v.is_unavailable) AS BIGINT) AS unavailable_count,
+    CAST(count(v.enriched_ts) AS BIGINT) AS enriched_count
 FROM playlists AS p
 LEFT JOIN playlist_entries AS pe ON p.playlist_id = pe.playlist_id
 LEFT JOIN videos AS v ON pe.video_id = v.video_id
-WHERE p.playlist_id = ?
+WHERE p.playlist_id = $1
 GROUP BY p.playlist_id
 `
 
@@ -549,7 +549,7 @@ type GetPlaylistSummaryRow struct {
 
 // One playlist with the counts ListPlaylistSummaries gives each.
 func (q *Queries) GetPlaylistSummary(ctx context.Context, playlistID string) (GetPlaylistSummaryRow, error) {
-	row := q.db.QueryRowContext(ctx, getPlaylistSummary, playlistID)
+	row := q.db.QueryRow(ctx, getPlaylistSummary, playlistID)
 	var i GetPlaylistSummaryRow
 	err := row.Scan(
 		&i.PlaylistID,
@@ -576,7 +576,7 @@ SELECT
     v.channel_title
 FROM ratings AS r
 INNER JOIN videos AS v ON r.video_id = v.video_id
-WHERE r.rating_id = ?
+WHERE r.rating_id = $1
 `
 
 type GetRatingRow struct {
@@ -585,7 +585,7 @@ type GetRatingRow struct {
 	Message             sql.NullString
 	PositionSeconds     sql.NullInt64
 	IsPositionEstimated bool
-	RatedTs             string
+	RatedTs             time.Time
 	VideoID             string
 	Title               string
 	ChannelTitle        string
@@ -593,7 +593,7 @@ type GetRatingRow struct {
 
 // A rating with its video.
 func (q *Queries) GetRating(ctx context.Context, ratingID string) (GetRatingRow, error) {
-	row := q.db.QueryRowContext(ctx, getRating, ratingID)
+	row := q.db.QueryRow(ctx, getRating, ratingID)
 	var i GetRatingRow
 	err := row.Scan(
 		&i.RatingID,
@@ -634,11 +634,11 @@ SELECT
     is_enrichment_paused,
     probe_misses
 FROM sync_runs
-WHERE run_id = ?
+WHERE run_id = $1
 `
 
 func (q *Queries) GetSyncRun(ctx context.Context, runID int64) (SyncRun, error) {
-	row := q.db.QueryRowContext(ctx, getSyncRun, runID)
+	row := q.db.QueryRow(ctx, getSyncRun, runID)
 	var i SyncRun
 	err := row.Scan(
 		&i.RunID,
@@ -678,11 +678,11 @@ SELECT
     is_unavailable,
     enriched_ts
 FROM videos
-WHERE video_id = ?
+WHERE video_id = $1
 `
 
 func (q *Queries) GetVideo(ctx context.Context, videoID string) (Video, error) {
-	row := q.db.QueryRowContext(ctx, getVideo, videoID)
+	row := q.db.QueryRow(ctx, getVideo, videoID)
 	var i Video
 	err := row.Scan(
 		&i.VideoID,
@@ -710,14 +710,14 @@ WHERE session_id = 1
 
 type GetYouTubeSessionRow struct {
 	CookieJar     string
-	StoredTs      string
-	LastOkTs      sql.NullString
-	LastRefusedTs sql.NullString
+	StoredTs      time.Time
+	LastOkTs      sql.NullTime
+	LastRefusedTs sql.NullTime
 	LastError     sql.NullString
 }
 
 func (q *Queries) GetYouTubeSession(ctx context.Context) (GetYouTubeSessionRow, error) {
-	row := q.db.QueryRowContext(ctx, getYouTubeSession)
+	row := q.db.QueryRow(ctx, getYouTubeSession)
 	var i GetYouTubeSessionRow
 	err := row.Scan(
 		&i.CookieJar,
@@ -746,7 +746,7 @@ SELECT
     units,
     error
 FROM youtube_writes
-WHERE write_id = ?
+WHERE write_id = $1
 `
 
 type GetYouTubeWriteRow struct {
@@ -757,17 +757,17 @@ type GetYouTubeWriteRow struct {
 	VideoID    sql.NullString
 	EntryID    sql.NullInt64
 	Position   sql.NullInt64
-	SentTs     string
+	SentTs     time.Time
 	QuotaDate  string
 	Outcome    string
-	SettledTs  sql.NullString
+	SettledTs  sql.NullTime
 	Requests   sql.NullInt64
 	Units      sql.NullInt64
 	Error      sql.NullString
 }
 
 func (q *Queries) GetYouTubeWrite(ctx context.Context, writeID int64) (GetYouTubeWriteRow, error) {
-	row := q.db.QueryRowContext(ctx, getYouTubeWrite, writeID)
+	row := q.db.QueryRow(ctx, getYouTubeWrite, writeID)
 	var i GetYouTubeWriteRow
 	err := row.Scan(
 		&i.WriteID,
@@ -790,7 +790,7 @@ func (q *Queries) GetYouTubeWrite(ctx context.Context, writeID int64) (GetYouTub
 
 const insertBaseItem = `-- name: InsertBaseItem :exec
 INSERT INTO base_items (item_id, playlist_id, position, video_id, is_placed)
-VALUES (?, ?, ?, ?, ?)
+VALUES ($1, $2, $3, $4, $5)
 `
 
 type InsertBaseItemParams struct {
@@ -802,7 +802,7 @@ type InsertBaseItemParams struct {
 }
 
 func (q *Queries) InsertBaseItem(ctx context.Context, arg InsertBaseItemParams) error {
-	_, err := q.db.ExecContext(ctx, insertBaseItem,
+	_, err := q.db.Exec(ctx, insertBaseItem,
 		arg.ItemID,
 		arg.PlaylistID,
 		arg.Position,
@@ -814,7 +814,13 @@ func (q *Queries) InsertBaseItem(ctx context.Context, arg InsertBaseItemParams) 
 
 const insertEntry = `-- name: InsertEntry :exec
 INSERT INTO playlist_entries (entry_id, playlist_id, position, video_id, item_id)
-VALUES (?1, ?2, ?3, ?4, ?5)
+VALUES (
+    coalesce($1::BIGINT, nextval(pg_get_serial_sequence('playlist_entries', 'entry_id'))),
+    $2,
+    $3,
+    $4,
+    $5
+)
 `
 
 type InsertEntryParams struct {
@@ -826,8 +832,9 @@ type InsertEntryParams struct {
 }
 
 // Inserts an entry under entry_id, or under a new id when entry_id is NULL.
+// An explicit NULL takes no identity default, so the new id is the sequence's.
 func (q *Queries) InsertEntry(ctx context.Context, arg InsertEntryParams) error {
-	_, err := q.db.ExecContext(ctx, insertEntry,
+	_, err := q.db.Exec(ctx, insertEntry,
 		arg.EntryID,
 		arg.PlaylistID,
 		arg.Position,
@@ -840,7 +847,7 @@ func (q *Queries) InsertEntry(ctx context.Context, arg InsertEntryParams) error 
 const insertPlay = `-- name: InsertPlay :execrows
 INSERT INTO plays (play_id, handle, video_id, played_ts)
 VALUES (
-    ?1,
+    $1,
     (
         SELECT coalesce(max(taken.handle), 0) + 1
         FROM (
@@ -849,8 +856,8 @@ VALUES (
             SELECT d.handle FROM deleted_plays AS d
         ) AS taken
     ),
-    ?2,
-    ?3
+    $2,
+    $3
 )
 ON CONFLICT (play_id) DO NOTHING
 `
@@ -858,24 +865,24 @@ ON CONFLICT (play_id) DO NOTHING
 type InsertPlayParams struct {
 	PlayID   string
 	VideoID  string
-	PlayedTs string
+	PlayedTs time.Time
 }
 
 // Records a play under the next handle, past every handle a deleted play
 // held, and records nothing when a play with that id is already stored.
 func (q *Queries) InsertPlay(ctx context.Context, arg InsertPlayParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, insertPlay, arg.PlayID, arg.VideoID, arg.PlayedTs)
+	result, err := q.db.Exec(ctx, insertPlay, arg.PlayID, arg.VideoID, arg.PlayedTs)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	return result.RowsAffected(), nil
 }
 
 const insertRating = `-- name: InsertRating :execrows
 INSERT INTO ratings (rating_id, video_id, kind, message, position_seconds, is_position_estimated, rated_ts)
 VALUES (
-    ?1, ?2, ?3, ?4,
-    ?5, ?6, ?7
+    $1, $2, $3, $4,
+    $5, $6, $7
 )
 ON CONFLICT (rating_id) DO NOTHING
 `
@@ -887,13 +894,13 @@ type InsertRatingParams struct {
 	Message             sql.NullString
 	PositionSeconds     sql.NullInt64
 	IsPositionEstimated bool
-	RatedTs             string
+	RatedTs             time.Time
 }
 
 // Records a rating, and records nothing when one with that id is already
 // stored.
 func (q *Queries) InsertRating(ctx context.Context, arg InsertRatingParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, insertRating,
+	result, err := q.db.Exec(ctx, insertRating,
 		arg.RatingID,
 		arg.VideoID,
 		arg.Kind,
@@ -905,12 +912,12 @@ func (q *Queries) InsertRating(ctx context.Context, arg InsertRatingParams) (int
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	return result.RowsAffected(), nil
 }
 
 const insertRatingTag = `-- name: InsertRatingTag :exec
 INSERT INTO rating_tags (rating_id, tag)
-VALUES (?1, ?2)
+VALUES ($1, $2)
 ON CONFLICT DO NOTHING
 `
 
@@ -920,19 +927,19 @@ type InsertRatingTagParams struct {
 }
 
 func (q *Queries) InsertRatingTag(ctx context.Context, arg InsertRatingTagParams) error {
-	_, err := q.db.ExecContext(ctx, insertRatingTag, arg.RatingID, arg.Tag)
+	_, err := q.db.Exec(ctx, insertRatingTag, arg.RatingID, arg.Tag)
 	return err
 }
 
 const insertServiceCall = `-- name: InsertServiceCall :exec
 INSERT INTO youtube_service_calls (client_id, method, sent_ts, quota_date, requests, units, error)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
 
 type InsertServiceCallParams struct {
 	ClientID  string
 	Method    string
-	SentTs    string
+	SentTs    time.Time
 	QuotaDate string
 	Requests  int64
 	Units     int64
@@ -940,7 +947,7 @@ type InsertServiceCallParams struct {
 }
 
 func (q *Queries) InsertServiceCall(ctx context.Context, arg InsertServiceCallParams) error {
-	_, err := q.db.ExecContext(ctx, insertServiceCall,
+	_, err := q.db.Exec(ctx, insertServiceCall,
 		arg.ClientID,
 		arg.Method,
 		arg.SentTs,
@@ -954,7 +961,7 @@ func (q *Queries) InsertServiceCall(ctx context.Context, arg InsertServiceCallPa
 
 const insertSyncFailure = `-- name: InsertSyncFailure :exec
 INSERT INTO sync_failures (run_id, playlist_id, video_id, error, stage)
-VALUES (?, ?, ?, ?, ?)
+VALUES ($1, $2, $3, $4, $5)
 `
 
 type InsertSyncFailureParams struct {
@@ -966,7 +973,7 @@ type InsertSyncFailureParams struct {
 }
 
 func (q *Queries) InsertSyncFailure(ctx context.Context, arg InsertSyncFailureParams) error {
-	_, err := q.db.ExecContext(ctx, insertSyncFailure,
+	_, err := q.db.Exec(ctx, insertSyncFailure,
 		arg.RunID,
 		arg.PlaylistID,
 		arg.VideoID,
@@ -983,13 +990,13 @@ INSERT INTO sync_runs (
     video_reads, videos_enriched, tracks_found, videos_unreadable, is_rate_limited,
     is_enrichment_paused, probe_misses
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 RETURNING run_id
 `
 
 type InsertSyncRunParams struct {
-	StartedTs          string
-	FinishedTs         string
+	StartedTs          time.Time
+	FinishedTs         time.Time
 	QuotaDate          string
 	Outcome            string
 	Playlists          int64
@@ -1012,7 +1019,7 @@ type InsertSyncRunParams struct {
 }
 
 func (q *Queries) InsertSyncRun(ctx context.Context, arg InsertSyncRunParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, insertSyncRun,
+	row := q.db.QueryRow(ctx, insertSyncRun,
 		arg.StartedTs,
 		arg.FinishedTs,
 		arg.QuotaDate,
@@ -1042,7 +1049,7 @@ func (q *Queries) InsertSyncRun(ctx context.Context, arg InsertSyncRunParams) (i
 
 const insertTrack = `-- name: InsertTrack :exec
 INSERT INTO tracks (video_id, position, start_seconds, end_seconds, artist, title, raw_text, source)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 `
 
 type InsertTrackParams struct {
@@ -1057,7 +1064,7 @@ type InsertTrackParams struct {
 }
 
 func (q *Queries) InsertTrack(ctx context.Context, arg InsertTrackParams) error {
-	_, err := q.db.ExecContext(ctx, insertTrack,
+	_, err := q.db.Exec(ctx, insertTrack,
 		arg.VideoID,
 		arg.Position,
 		arg.StartSeconds,
@@ -1073,14 +1080,14 @@ func (q *Queries) InsertTrack(ctx context.Context, arg InsertTrackParams) error 
 const insertYouTubeWrite = `-- name: InsertYouTubeWrite :one
 INSERT INTO youtube_writes (method, playlist_id, item_id, video_id, entry_id, position, sent_ts, quota_date, outcome)
 VALUES (
-    ?1,
-    ?2,
-    ?3,
-    ?4,
-    ?5,
-    ?6,
-    ?7,
-    ?8,
+    $1,
+    $2,
+    $3,
+    $4,
+    $5,
+    $6,
+    $7,
+    $8,
     'pending'
 )
 RETURNING write_id
@@ -1093,13 +1100,13 @@ type InsertYouTubeWriteParams struct {
 	VideoID    sql.NullString
 	EntryID    sql.NullInt64
 	Position   sql.NullInt64
-	SentTs     string
+	SentTs     time.Time
 	QuotaDate  string
 }
 
 // Records a write as pending, before it is sent.
 func (q *Queries) InsertYouTubeWrite(ctx context.Context, arg InsertYouTubeWriteParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, insertYouTubeWrite,
+	row := q.db.QueryRow(ctx, insertYouTubeWrite,
 		arg.Method,
 		arg.PlaylistID,
 		arg.ItemID,
@@ -1116,18 +1123,18 @@ func (q *Queries) InsertYouTubeWrite(ctx context.Context, arg InsertYouTubeWrite
 
 const insertYtdlpPause = `-- name: InsertYtdlpPause :exec
 INSERT INTO ytdlp_pauses (paused_ts, until_ts, cause, error)
-VALUES (?, ?, ?, ?)
+VALUES ($1, $2, $3, $4)
 `
 
 type InsertYtdlpPauseParams struct {
-	PausedTs string
-	UntilTs  string
+	PausedTs time.Time
+	UntilTs  time.Time
 	Cause    string
 	Error    string
 }
 
 func (q *Queries) InsertYtdlpPause(ctx context.Context, arg InsertYtdlpPauseParams) error {
-	_, err := q.db.ExecContext(ctx, insertYtdlpPause,
+	_, err := q.db.Exec(ctx, insertYtdlpPause,
 		arg.PausedTs,
 		arg.UntilTs,
 		arg.Cause,
@@ -1140,9 +1147,9 @@ const isPlayDeleted = `-- name: IsPlayDeleted :one
 SELECT EXISTS (
     SELECT 1 FROM deleted_plays AS d
     WHERE
-        d.play_id = CAST(?1 AS TEXT)
-        OR d.handle = CAST(?2 AS INTEGER)
-        OR substr(d.play_id, -8) = CAST(?3 AS TEXT)
+        d.play_id = CAST($1 AS TEXT)
+        OR d.handle = CAST($2 AS BIGINT)
+        OR right(d.play_id, 8) = CAST($3 AS TEXT)
 ) AS deleted
 `
 
@@ -1156,7 +1163,7 @@ type IsPlayDeletedParams struct {
 // ending with the eight characters tail, each compared only when it is not
 // NULL.
 func (q *Queries) IsPlayDeleted(ctx context.Context, arg IsPlayDeletedParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, isPlayDeleted, arg.PlayID, arg.Handle, arg.Tail)
+	row := q.db.QueryRow(ctx, isPlayDeleted, arg.PlayID, arg.Handle, arg.Tail)
 	var deleted bool
 	err := row.Scan(&deleted)
 	return deleted, err
@@ -1165,12 +1172,12 @@ func (q *Queries) IsPlayDeleted(ctx context.Context, arg IsPlayDeletedParams) (b
 const keepDeletedPlay = `-- name: KeepDeletedPlay :exec
 INSERT INTO deleted_plays (play_id, handle)
 SELECT p.play_id, p.handle FROM plays AS p
-WHERE p.play_id = ?
+WHERE p.play_id = $1
 `
 
 // Keeps a play's id and handle, before the play itself is deleted.
 func (q *Queries) KeepDeletedPlay(ctx context.Context, playID string) error {
-	_, err := q.db.ExecContext(ctx, keepDeletedPlay, playID)
+	_, err := q.db.Exec(ctx, keepDeletedPlay, playID)
 	return err
 }
 
@@ -1180,17 +1187,17 @@ SELECT
     outcome
 FROM youtube_writes
 WHERE
-    playlist_id = ?1
+    playlist_id = $1
     AND method IN ('playlists.insert', 'playlists.update', 'playlists.delete')
     AND outcome IN ('applied', 'absent')
-    AND settled_ts > ?2
+    AND settled_ts > $2
 ORDER BY settled_ts DESC, write_id DESC
 LIMIT 1
 `
 
 type LatestPlaylistWriteSettledAfterParams struct {
 	PlaylistID   sql.NullString
-	SettledAfter sql.NullString
+	SettledAfter sql.NullTime
 }
 
 type LatestPlaylistWriteSettledAfterRow struct {
@@ -1202,20 +1209,21 @@ type LatestPlaylistWriteSettledAfterRow struct {
 // after settled_after with YouTube's answer that it made the write, or that the
 // playlist does not exist.
 func (q *Queries) LatestPlaylistWriteSettledAfter(ctx context.Context, arg LatestPlaylistWriteSettledAfterParams) (LatestPlaylistWriteSettledAfterRow, error) {
-	row := q.db.QueryRowContext(ctx, latestPlaylistWriteSettledAfter, arg.PlaylistID, arg.SettledAfter)
+	row := q.db.QueryRow(ctx, latestPlaylistWriteSettledAfter, arg.PlaylistID, arg.SettledAfter)
 	var i LatestPlaylistWriteSettledAfterRow
 	err := row.Scan(&i.Method, &i.Outcome)
 	return i, err
 }
 
 const latestVideoReadStarted = `-- name: LatestVideoReadStarted :one
-SELECT CAST(coalesce(max(started_ts), '') AS TEXT) AS started_ts FROM latest_video_read
+SELECT started_ts FROM latest_video_read
+WHERE latest_id = 1
 `
 
-// When enrichment last began a read of a video, and empty when it never has.
-func (q *Queries) LatestVideoReadStarted(ctx context.Context) (string, error) {
-	row := q.db.QueryRowContext(ctx, latestVideoReadStarted)
-	var started_ts string
+// When enrichment last began a read of a video, and no row when it never has.
+func (q *Queries) LatestVideoReadStarted(ctx context.Context) (time.Time, error) {
+	row := q.db.QueryRow(ctx, latestVideoReadStarted)
+	var started_ts time.Time
 	err := row.Scan(&started_ts)
 	return started_ts, err
 }
@@ -1232,15 +1240,15 @@ LIMIT 1
 `
 
 type LatestYtdlpPauseRow struct {
-	PausedTs string
-	UntilTs  string
+	PausedTs time.Time
+	UntilTs  time.Time
 	Cause    string
 	Error    string
 }
 
 // The pause of yt-dlp reads that ends last.
 func (q *Queries) LatestYtdlpPause(ctx context.Context) (LatestYtdlpPauseRow, error) {
-	row := q.db.QueryRowContext(ctx, latestYtdlpPause)
+	row := q.db.QueryRow(ctx, latestYtdlpPause)
 	var i LatestYtdlpPauseRow
 	err := row.Scan(
 		&i.PausedTs,
@@ -1255,10 +1263,10 @@ const listArtistsOfVideo = `-- name: ListArtistsOfVideo :many
 SELECT
     video_id,
     artist,
-    CAST(count(*) AS INTEGER) AS appearances
+    CAST(count(*) AS BIGINT) AS appearances
 FROM tracks
 WHERE
-    video_id = ?
+    video_id = $1
     AND artist IS NOT NULL AND artist != ''
 GROUP BY video_id, artist
 `
@@ -1271,7 +1279,7 @@ type ListArtistsOfVideoRow struct {
 
 // The artists of the video video_id, as ListVideoArtists lists them.
 func (q *Queries) ListArtistsOfVideo(ctx context.Context, videoID string) ([]ListArtistsOfVideoRow, error) {
-	rows, err := q.db.QueryContext(ctx, listArtistsOfVideo, videoID)
+	rows, err := q.db.Query(ctx, listArtistsOfVideo, videoID)
 	if err != nil {
 		return nil, err
 	}
@@ -1284,9 +1292,6 @@ func (q *Queries) ListArtistsOfVideo(ctx context.Context, videoID string) ([]Lis
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -1297,10 +1302,10 @@ const listArtistsOfVideos = `-- name: ListArtistsOfVideos :many
 SELECT
     video_id,
     artist,
-    CAST(count(*) AS INTEGER) AS appearances
+    CAST(count(*) AS BIGINT) AS appearances
 FROM tracks
 WHERE
-    video_id IN (/*SLICE:video_ids*/?)
+    video_id = ANY($1::TEXT [])
     AND artist IS NOT NULL AND artist != ''
 GROUP BY video_id, artist
 `
@@ -1313,17 +1318,7 @@ type ListArtistsOfVideosRow struct {
 
 // The artists of the videos video_ids names, as ListVideoArtists lists them.
 func (q *Queries) ListArtistsOfVideos(ctx context.Context, videoIds []string) ([]ListArtistsOfVideosRow, error) {
-	query := listArtistsOfVideos
-	var queryParams []interface{}
-	if len(videoIds) > 0 {
-		for _, v := range videoIds {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:video_ids*/?", strings.Repeat(",?", len(videoIds))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:video_ids*/?", "NULL", 1)
-	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	rows, err := q.db.Query(ctx, listArtistsOfVideos, videoIds)
 	if err != nil {
 		return nil, err
 	}
@@ -1335,9 +1330,6 @@ func (q *Queries) ListArtistsOfVideos(ctx context.Context, videoIds []string) ([
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1351,7 +1343,7 @@ SELECT
     video_id,
     is_placed
 FROM base_items
-WHERE playlist_id = ?
+WHERE playlist_id = $1
 ORDER BY position
 `
 
@@ -1364,7 +1356,7 @@ type ListBaseItemsRow struct {
 // What YouTube held of a playlist after the server last read it, with each push
 // write YouTube answered since.
 func (q *Queries) ListBaseItems(ctx context.Context, playlistID string) ([]ListBaseItemsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listBaseItems, playlistID)
+	rows, err := q.db.Query(ctx, listBaseItems, playlistID)
 	if err != nil {
 		return nil, err
 	}
@@ -1376,9 +1368,6 @@ func (q *Queries) ListBaseItems(ctx context.Context, playlistID string) ([]ListB
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1403,7 +1392,7 @@ ORDER BY attempted_ts DESC
 // and reaching it takes either YouTube answering that no signed-out read will
 // return the video or enough reads that stored no tracklist.
 func (q *Queries) ListEnrichFailuresHeld(ctx context.Context) ([]EnrichFailure, error) {
-	rows, err := q.db.QueryContext(ctx, listEnrichFailuresHeld)
+	rows, err := q.db.Query(ctx, listEnrichFailuresHeld)
 	if err != nil {
 		return nil, err
 	}
@@ -1422,9 +1411,6 @@ func (q *Queries) ListEnrichFailuresHeld(ctx context.Context) ([]EnrichFailure, 
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -1437,7 +1423,7 @@ SELECT
     video_id,
     item_id
 FROM playlist_entries
-WHERE playlist_id = ?
+WHERE playlist_id = $1
 ORDER BY position
 `
 
@@ -1449,7 +1435,7 @@ type ListEntriesRow struct {
 
 // The server's order of a playlist.
 func (q *Queries) ListEntries(ctx context.Context, playlistID string) ([]ListEntriesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listEntries, playlistID)
+	rows, err := q.db.Query(ctx, listEntries, playlistID)
 	if err != nil {
 		return nil, err
 	}
@@ -1461,9 +1447,6 @@ func (q *Queries) ListEntries(ctx context.Context, playlistID string) ([]ListEnt
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1479,19 +1462,19 @@ SELECT
     v.duration_seconds,
     v.upload_date,
     v.enriched_ts,
-    CAST((SELECT count(*) FROM tracks AS t WHERE t.video_id = v.video_id) AS INTEGER) AS track_count
+    CAST((SELECT count(*) FROM tracks AS t WHERE t.video_id = v.video_id) AS BIGINT) AS track_count
 FROM videos AS v
 WHERE
-    v.is_unavailable = 0
+    NOT v.is_unavailable
     AND EXISTS (
         SELECT 1 FROM playlist_entries AS pe
         WHERE
             pe.video_id = v.video_id
-            AND (CAST(?1 AS TEXT) IS NULL OR pe.playlist_id = ?1)
+            AND (CAST($1 AS TEXT) IS NULL OR pe.playlist_id = $1)
     )
-    AND (CAST(?2 AS INTEGER) IS NULL OR v.duration_seconds >= ?2)
-    AND (CAST(?3 AS INTEGER) IS NULL OR v.duration_seconds <= ?3)
-ORDER BY v.video_id
+    AND (CAST($2 AS BIGINT) IS NULL OR v.duration_seconds >= $2)
+    AND (CAST($3 AS BIGINT) IS NULL OR v.duration_seconds <= $3)
+ORDER BY v.video_id COLLATE "C"
 `
 
 type ListLibraryVideosParams struct {
@@ -1506,7 +1489,7 @@ type ListLibraryVideosRow struct {
 	ChannelTitle    string
 	DurationSeconds sql.NullInt64
 	UploadDate      sql.NullString
-	EnrichedTs      sql.NullString
+	EnrichedTs      sql.NullTime
 	TrackCount      int64
 }
 
@@ -1514,7 +1497,7 @@ type ListLibraryVideosRow struct {
 // not NULL: the playlist holding it, and its shortest and longest duration. A
 // video whose duration is unknown satisfies neither bound.
 func (q *Queries) ListLibraryVideos(ctx context.Context, arg ListLibraryVideosParams) ([]ListLibraryVideosRow, error) {
-	rows, err := q.db.QueryContext(ctx, listLibraryVideos, arg.PlaylistID, arg.MinSeconds, arg.MaxSeconds)
+	rows, err := q.db.Query(ctx, listLibraryVideos, arg.PlaylistID, arg.MinSeconds, arg.MaxSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -1535,9 +1518,6 @@ func (q *Queries) ListLibraryVideos(ctx context.Context, arg ListLibraryVideosPa
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -1554,14 +1534,14 @@ SELECT
     v.channel_title
 FROM plays AS pl
 INNER JOIN videos AS v ON pl.video_id = v.video_id
-ORDER BY pl.played_ts DESC, pl.play_id DESC
-LIMIT ?1
+ORDER BY pl.played_ts DESC, pl.play_id COLLATE "C" DESC
+LIMIT $1::BIGINT
 `
 
 type ListNewestPlaysRow struct {
 	PlayID       string
 	Handle       int64
-	PlayedTs     string
+	PlayedTs     time.Time
 	VideoID      string
 	Title        string
 	ChannelTitle string
@@ -1569,7 +1549,7 @@ type ListNewestPlaysRow struct {
 
 // The newest plays, each with its video.
 func (q *Queries) ListNewestPlays(ctx context.Context, maxRows int64) ([]ListNewestPlaysRow, error) {
-	rows, err := q.db.QueryContext(ctx, listNewestPlays, maxRows)
+	rows, err := q.db.Query(ctx, listNewestPlays, maxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -1588,9 +1568,6 @@ func (q *Queries) ListNewestPlays(ctx context.Context, maxRows int64) ([]ListNew
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1624,12 +1601,12 @@ SELECT
     probe_misses
 FROM sync_runs
 ORDER BY run_id DESC
-LIMIT ?1
+LIMIT $1::BIGINT
 `
 
 // The newest runs.
 func (q *Queries) ListNewestSyncRuns(ctx context.Context, maxRows int64) ([]SyncRun, error) {
-	rows, err := q.db.QueryContext(ctx, listNewestSyncRuns, maxRows)
+	rows, err := q.db.Query(ctx, listNewestSyncRuns, maxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -1665,9 +1642,6 @@ func (q *Queries) ListNewestSyncRuns(ctx context.Context, maxRows int64) ([]Sync
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -1677,15 +1651,12 @@ func (q *Queries) ListNewestSyncRuns(ctx context.Context, maxRows int64) ([]Sync
 const listOpinionsOfVideo = `-- name: ListOpinionsOfVideo :many
 SELECT
     r.video_id,
-    CAST(sum(r.kind = 'like') AS INTEGER) AS likes,
-    CAST(sum(r.kind = 'dislike') AS INTEGER) AS dislikes,
-    CAST(sum(r.kind = 'note') AS INTEGER) AS notes,
-    CAST(coalesce(group_concat(r.message, char(10)), '') AS TEXT) AS messages
-FROM (
-    SELECT rating_id, video_id, kind, message, rated_ts, position_seconds, is_position_estimated FROM ratings
-    WHERE video_id = ?
-    ORDER BY rated_ts, rating_id
-) AS r
+    CAST(count(*) FILTER (WHERE r.kind = 'like') AS BIGINT) AS likes,
+    CAST(count(*) FILTER (WHERE r.kind = 'dislike') AS BIGINT) AS dislikes,
+    CAST(count(*) FILTER (WHERE r.kind = 'note') AS BIGINT) AS notes,
+    CAST(coalesce(string_agg(r.message, E'\n' ORDER BY r.rated_ts, r.rating_id COLLATE "C"), '') AS TEXT) AS messages
+FROM ratings AS r
+WHERE r.video_id = $1
 GROUP BY r.video_id
 `
 
@@ -1700,7 +1671,7 @@ type ListOpinionsOfVideoRow struct {
 // The opinions of the video video_id, as ListVideoOpinions counts them: no row
 // when it holds no rating.
 func (q *Queries) ListOpinionsOfVideo(ctx context.Context, videoID string) ([]ListOpinionsOfVideoRow, error) {
-	rows, err := q.db.QueryContext(ctx, listOpinionsOfVideo, videoID)
+	rows, err := q.db.Query(ctx, listOpinionsOfVideo, videoID)
 	if err != nil {
 		return nil, err
 	}
@@ -1718,9 +1689,6 @@ func (q *Queries) ListOpinionsOfVideo(ctx context.Context, videoID string) ([]Li
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1740,10 +1708,10 @@ SELECT
     v.upload_date,
     v.is_unavailable,
     v.enriched_ts,
-    CAST((SELECT count(*) FROM tracks AS t WHERE t.video_id = v.video_id) AS INTEGER) AS track_count
+    CAST((SELECT count(*) FROM tracks AS t WHERE t.video_id = v.video_id) AS BIGINT) AS track_count
 FROM playlist_entries AS pe
 INNER JOIN videos AS v ON pe.video_id = v.video_id
-WHERE pe.playlist_id = ?
+WHERE pe.playlist_id = $1
 ORDER BY pe.position
 `
 
@@ -1757,14 +1725,14 @@ type ListPlaylistEntriesRow struct {
 	DurationSeconds sql.NullInt64
 	UploadDate      sql.NullString
 	IsUnavailable   bool
-	EnrichedTs      sql.NullString
+	EnrichedTs      sql.NullTime
 	TrackCount      int64
 }
 
 // The server's order of a playlist, each entry with its video and the video's
 // track count.
 func (q *Queries) ListPlaylistEntries(ctx context.Context, playlistID string) ([]ListPlaylistEntriesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPlaylistEntries, playlistID)
+	rows, err := q.db.Query(ctx, listPlaylistEntries, playlistID)
 	if err != nil {
 		return nil, err
 	}
@@ -1789,9 +1757,6 @@ func (q *Queries) ListPlaylistEntries(ctx context.Context, playlistID string) ([
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -1800,11 +1765,11 @@ func (q *Queries) ListPlaylistEntries(ctx context.Context, playlistID string) ([
 
 const listPlaylistIDs = `-- name: ListPlaylistIDs :many
 SELECT playlist_id FROM playlists
-ORDER BY playlist_id
+ORDER BY playlist_id COLLATE "C"
 `
 
 func (q *Queries) ListPlaylistIDs(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listPlaylistIDs)
+	rows, err := q.db.Query(ctx, listPlaylistIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -1816,9 +1781,6 @@ func (q *Queries) ListPlaylistIDs(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		items = append(items, playlist_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1832,19 +1794,19 @@ SELECT
     read_ts,
     read_item_count
 FROM playlists
-ORDER BY read_ts IS NOT NULL, read_ts, playlist_id
+ORDER BY read_ts ASC NULLS FIRST, playlist_id COLLATE "C"
 `
 
 type ListPlaylistReadsRow struct {
 	PlaylistID    string
-	ReadTs        sql.NullString
+	ReadTs        sql.NullTime
 	ReadItemCount sql.NullInt64
 }
 
 // Every playlist with when its items were last read and the listing's count
 // then, those never read first and then the one read longest ago.
 func (q *Queries) ListPlaylistReads(ctx context.Context) ([]ListPlaylistReadsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPlaylistReads)
+	rows, err := q.db.Query(ctx, listPlaylistReads)
 	if err != nil {
 		return nil, err
 	}
@@ -1857,9 +1819,6 @@ func (q *Queries) ListPlaylistReads(ctx context.Context) ([]ListPlaylistReadsRow
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -1871,7 +1830,7 @@ SELECT
     playlist_id,
     title
 FROM playlists
-ORDER BY playlist_id
+ORDER BY playlist_id COLLATE "C"
 `
 
 type ListPlaylistReferencesRow struct {
@@ -1881,7 +1840,7 @@ type ListPlaylistReferencesRow struct {
 
 // Every stored playlist by the two things a request can name it with.
 func (q *Queries) ListPlaylistReferences(ctx context.Context) ([]ListPlaylistReferencesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPlaylistReferences)
+	rows, err := q.db.Query(ctx, listPlaylistReferences)
 	if err != nil {
 		return nil, err
 	}
@@ -1893,9 +1852,6 @@ func (q *Queries) ListPlaylistReferences(ctx context.Context) ([]ListPlaylistRef
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1909,9 +1865,9 @@ SELECT
     p.title,
     p.description,
     p.privacy,
-    CAST(count(pe.entry_id) AS INTEGER) AS item_count,
-    CAST(coalesce(sum(v.is_unavailable), 0) AS INTEGER) AS unavailable_count,
-    CAST(count(v.enriched_ts) AS INTEGER) AS enriched_count
+    CAST(count(pe.entry_id) AS BIGINT) AS item_count,
+    CAST(count(*) FILTER (WHERE v.is_unavailable) AS BIGINT) AS unavailable_count,
+    CAST(count(v.enriched_ts) AS BIGINT) AS enriched_count
 FROM playlists AS p
 LEFT JOIN playlist_entries AS pe ON p.playlist_id = pe.playlist_id
 LEFT JOIN videos AS v ON pe.video_id = v.video_id
@@ -1930,9 +1886,10 @@ type ListPlaylistSummariesRow struct {
 
 // Each playlist with how many items it holds, how many of those hold an
 // unavailable video, and how many hold a video enrichment has read, in no
-// order. Names sort by Unicode collation, and SQLite's NOCASE folds only ASCII.
+// order. Names sort by Unicode collation in Go, because a database collation
+// differs from one server's locale to the next.
 func (q *Queries) ListPlaylistSummaries(ctx context.Context) ([]ListPlaylistSummariesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPlaylistSummaries)
+	rows, err := q.db.Query(ctx, listPlaylistSummaries)
 	if err != nil {
 		return nil, err
 	}
@@ -1953,9 +1910,6 @@ func (q *Queries) ListPlaylistSummaries(ctx context.Context) ([]ListPlaylistSumm
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -1969,7 +1923,7 @@ SELECT DISTINCT
     p.title
 FROM playlist_entries AS pe
 INNER JOIN playlists AS p ON pe.playlist_id = p.playlist_id
-WHERE pe.video_id = ?
+WHERE pe.video_id = $1
 `
 
 type ListPlaylistsOfVideoRow struct {
@@ -1980,7 +1934,7 @@ type ListPlaylistsOfVideoRow struct {
 
 // Every playlist holding the video video_id, as ListVideoPlaylists lists them.
 func (q *Queries) ListPlaylistsOfVideo(ctx context.Context, videoID string) ([]ListPlaylistsOfVideoRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPlaylistsOfVideo, videoID)
+	rows, err := q.db.Query(ctx, listPlaylistsOfVideo, videoID)
 	if err != nil {
 		return nil, err
 	}
@@ -1992,9 +1946,6 @@ func (q *Queries) ListPlaylistsOfVideo(ctx context.Context, videoID string) ([]L
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2009,7 +1960,7 @@ SELECT DISTINCT
     p.title
 FROM playlist_entries AS pe
 INNER JOIN playlists AS p ON pe.playlist_id = p.playlist_id
-WHERE pe.video_id IN (/*SLICE:video_ids*/?)
+WHERE pe.video_id = ANY($1::TEXT [])
 `
 
 type ListPlaylistsOfVideosRow struct {
@@ -2021,17 +1972,7 @@ type ListPlaylistsOfVideosRow struct {
 // Every playlist holding each of the videos video_ids names, as
 // ListVideoPlaylists lists them.
 func (q *Queries) ListPlaylistsOfVideos(ctx context.Context, videoIds []string) ([]ListPlaylistsOfVideosRow, error) {
-	query := listPlaylistsOfVideos
-	var queryParams []interface{}
-	if len(videoIds) > 0 {
-		for _, v := range videoIds {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:video_ids*/?", strings.Repeat(",?", len(videoIds))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:video_ids*/?", "NULL", 1)
-	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	rows, err := q.db.Query(ctx, listPlaylistsOfVideos, videoIds)
 	if err != nil {
 		return nil, err
 	}
@@ -2043,9 +1984,6 @@ func (q *Queries) ListPlaylistsOfVideos(ctx context.Context, videoIds []string) 
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2063,13 +2001,13 @@ SELECT
     v.channel_title
 FROM plays AS pl
 INNER JOIN videos AS v ON pl.video_id = v.video_id
-WHERE (pl.played_ts, pl.play_id) < (?1, ?2)
-ORDER BY pl.played_ts DESC, pl.play_id DESC
-LIMIT ?3
+WHERE (pl.played_ts, pl.play_id COLLATE "C") < ($1::TIMESTAMPTZ, $2::TEXT)
+ORDER BY pl.played_ts DESC, pl.play_id COLLATE "C" DESC
+LIMIT $3::BIGINT
 `
 
 type ListPlaysBeforeParams struct {
-	PlayedTs string
+	PlayedTs time.Time
 	PlayID   string
 	MaxRows  int64
 }
@@ -2077,7 +2015,7 @@ type ListPlaysBeforeParams struct {
 type ListPlaysBeforeRow struct {
 	PlayID       string
 	Handle       int64
-	PlayedTs     string
+	PlayedTs     time.Time
 	VideoID      string
 	Title        string
 	ChannelTitle string
@@ -2085,9 +2023,9 @@ type ListPlaysBeforeRow struct {
 
 // The plays that follow the play at played_ts with the id play_id in the order
 // newest first, each with its video. The row-value comparison is what lets
-// SQLite seek plays_by_time to the cursor rather than scan to it.
+// Postgres seek plays_by_time to the cursor rather than scan to it.
 func (q *Queries) ListPlaysBefore(ctx context.Context, arg ListPlaysBeforeParams) ([]ListPlaysBeforeRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPlaysBefore, arg.PlayedTs, arg.PlayID, arg.MaxRows)
+	rows, err := q.db.Query(ctx, listPlaysBefore, arg.PlayedTs, arg.PlayID, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -2107,9 +2045,6 @@ func (q *Queries) ListPlaysBefore(ctx context.Context, arg ListPlaysBeforeParams
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -2126,14 +2061,14 @@ SELECT
     v.channel_title
 FROM plays AS pl
 INNER JOIN videos AS v ON pl.video_id = v.video_id
-WHERE substr(pl.play_id, -8) = ?1
+WHERE right(pl.play_id, 8) = $1
 ORDER BY pl.handle
 `
 
 type ListPlaysByTailRow struct {
 	PlayID       string
 	Handle       int64
-	PlayedTs     string
+	PlayedTs     time.Time
 	VideoID      string
 	Title        string
 	ChannelTitle string
@@ -2141,7 +2076,7 @@ type ListPlaysByTailRow struct {
 
 // Every play whose id ends with the eight characters tail, with its video.
 func (q *Queries) ListPlaysByTail(ctx context.Context, tail string) ([]ListPlaysByTailRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPlaysByTail, tail)
+	rows, err := q.db.Query(ctx, listPlaysByTail, tail)
 	if err != nil {
 		return nil, err
 	}
@@ -2161,9 +2096,6 @@ func (q *Queries) ListPlaysByTail(ctx context.Context, tail string) ([]ListPlays
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -2172,13 +2104,13 @@ func (q *Queries) ListPlaysByTail(ctx context.Context, tail string) ([]ListPlays
 
 const listRatingIDsEndingWith = `-- name: ListRatingIDsEndingWith :many
 SELECT rating_id FROM ratings
-WHERE substr(rating_id, -length(?1)) = ?1
-ORDER BY rating_id
+WHERE right(rating_id, length($1::TEXT)) = $1::TEXT
+ORDER BY rating_id COLLATE "C"
 `
 
 // The ids of the ratings whose id ends with tail, a rating's whole id included.
-func (q *Queries) ListRatingIDsEndingWith(ctx context.Context, tail interface{}) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listRatingIDsEndingWith, tail)
+func (q *Queries) ListRatingIDsEndingWith(ctx context.Context, tail string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listRatingIDsEndingWith, tail)
 	if err != nil {
 		return nil, err
 	}
@@ -2190,9 +2122,6 @@ func (q *Queries) ListRatingIDsEndingWith(ctx context.Context, tail interface{})
 			return nil, err
 		}
 		items = append(items, rating_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2219,7 +2148,7 @@ type ListRatingTagsRow struct {
 // a separate query because a filter that may be NULL cannot be answered from
 // the index.
 func (q *Queries) ListRatingTags(ctx context.Context) ([]ListRatingTagsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listRatingTags)
+	rows, err := q.db.Query(ctx, listRatingTags)
 	if err != nil {
 		return nil, err
 	}
@@ -2231,9 +2160,6 @@ func (q *Queries) ListRatingTags(ctx context.Context) ([]ListRatingTagsRow, erro
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2248,7 +2174,7 @@ SELECT
     rt.tag
 FROM rating_tags AS rt
 INNER JOIN ratings AS r ON rt.rating_id = r.rating_id
-WHERE r.video_id = ?
+WHERE r.video_id = $1
 `
 
 type ListRatingTagsOfVideoRow struct {
@@ -2259,7 +2185,7 @@ type ListRatingTagsOfVideoRow struct {
 
 // The tags of the ratings of the video video_id, in no order.
 func (q *Queries) ListRatingTagsOfVideo(ctx context.Context, videoID string) ([]ListRatingTagsOfVideoRow, error) {
-	rows, err := q.db.QueryContext(ctx, listRatingTagsOfVideo, videoID)
+	rows, err := q.db.Query(ctx, listRatingTagsOfVideo, videoID)
 	if err != nil {
 		return nil, err
 	}
@@ -2271,9 +2197,6 @@ func (q *Queries) ListRatingTagsOfVideo(ctx context.Context, videoID string) ([]
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2295,18 +2218,18 @@ SELECT
 FROM ratings AS r
 INNER JOIN videos AS v ON r.video_id = v.video_id
 WHERE
-    (CAST(?1 AS TEXT) IS NULL OR r.video_id = ?1)
+    (CAST($1 AS TEXT) IS NULL OR r.video_id = $1)
     AND (
-        CAST(?2 AS TEXT) IS NULL
-        OR (r.rated_ts, r.rating_id) < (?2, ?3)
+        CAST($2 AS TIMESTAMPTZ) IS NULL
+        OR (r.rated_ts, r.rating_id COLLATE "C") < ($2::TIMESTAMPTZ, $3::TEXT)
     )
-ORDER BY r.rated_ts DESC, r.rating_id DESC
-LIMIT ?4
+ORDER BY r.rated_ts DESC, r.rating_id COLLATE "C" DESC
+LIMIT $4::BIGINT
 `
 
 type ListRatingsParams struct {
 	VideoID  sql.NullString
-	BeforeTs sql.NullString
+	BeforeTs sql.NullTime
 	BeforeID sql.NullString
 	MaxRows  int64
 }
@@ -2317,7 +2240,7 @@ type ListRatingsRow struct {
 	Message             sql.NullString
 	PositionSeconds     sql.NullInt64
 	IsPositionEstimated bool
-	RatedTs             string
+	RatedTs             time.Time
 	VideoID             string
 	Title               string
 	ChannelTitle        string
@@ -2327,7 +2250,7 @@ type ListRatingsRow struct {
 // it is not NULL, and only those after the rating at before_ts with the id
 // before_id when those are not NULL.
 func (q *Queries) ListRatings(ctx context.Context, arg ListRatingsParams) ([]ListRatingsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listRatings,
+	rows, err := q.db.Query(ctx, listRatings,
 		arg.VideoID,
 		arg.BeforeTs,
 		arg.BeforeID,
@@ -2355,9 +2278,6 @@ func (q *Queries) ListRatings(ctx context.Context, arg ListRatingsParams) ([]Lis
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -2377,8 +2297,8 @@ SELECT
     v.channel_title
 FROM ratings AS r
 INNER JOIN videos AS v ON r.video_id = v.video_id
-WHERE r.video_id = ?
-ORDER BY r.rated_ts DESC, r.rating_id DESC
+WHERE r.video_id = $1
+ORDER BY r.rated_ts DESC, r.rating_id COLLATE "C" DESC
 `
 
 type ListRatingsOfVideoRow struct {
@@ -2387,7 +2307,7 @@ type ListRatingsOfVideoRow struct {
 	Message             sql.NullString
 	PositionSeconds     sql.NullInt64
 	IsPositionEstimated bool
-	RatedTs             string
+	RatedTs             time.Time
 	VideoID             string
 	Title               string
 	ChannelTitle        string
@@ -2395,7 +2315,7 @@ type ListRatingsOfVideoRow struct {
 
 // Every rating of the video video_id newest first, each with its video.
 func (q *Queries) ListRatingsOfVideo(ctx context.Context, videoID string) ([]ListRatingsOfVideoRow, error) {
-	rows, err := q.db.QueryContext(ctx, listRatingsOfVideo, videoID)
+	rows, err := q.db.Query(ctx, listRatingsOfVideo, videoID)
 	if err != nil {
 		return nil, err
 	}
@@ -2418,9 +2338,6 @@ func (q *Queries) ListRatingsOfVideo(ctx context.Context, videoID string) ([]Lis
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -2433,21 +2350,21 @@ SELECT
     v.title,
     v.channel_title,
     v.duration_seconds,
-    CAST(count(pl.play_id) AS INTEGER) AS play_count,
+    CAST(count(pl.play_id) AS BIGINT) AS play_count,
     max(pl.played_ts) AS last_played_ts
 FROM videos AS v
 LEFT JOIN plays AS pl ON v.video_id = pl.video_id
 WHERE
-    v.is_unavailable = 0
+    NOT v.is_unavailable
     AND EXISTS (
         SELECT 1 FROM playlist_entries AS pe
         WHERE
             pe.video_id = v.video_id
-            AND (CAST(?1 AS TEXT) IS NULL OR pe.playlist_id = ?1)
+            AND (CAST($1 AS TEXT) IS NULL OR pe.playlist_id = $1)
     )
 GROUP BY v.video_id
-ORDER BY max(pl.played_ts) IS NOT NULL, max(pl.played_ts), random()
-LIMIT ?2
+ORDER BY max(pl.played_ts) ASC NULLS FIRST, random()
+LIMIT $2::BIGINT
 `
 
 type ListSuggestionsParams struct {
@@ -2468,7 +2385,7 @@ type ListSuggestionsRow struct {
 // NULL, least recently played first and never played before any. Videos whose
 // last play is the same come in a random order.
 func (q *Queries) ListSuggestions(ctx context.Context, arg ListSuggestionsParams) ([]ListSuggestionsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listSuggestions, arg.PlaylistID, arg.MaxRows)
+	rows, err := q.db.Query(ctx, listSuggestions, arg.PlaylistID, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -2488,9 +2405,6 @@ func (q *Queries) ListSuggestions(ctx context.Context, arg ListSuggestionsParams
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -2506,12 +2420,12 @@ SELECT
     video_id,
     stage
 FROM sync_failures
-WHERE run_id = ?
+WHERE run_id = $1
 ORDER BY sync_failure_id
 `
 
 func (q *Queries) ListSyncFailures(ctx context.Context, runID int64) ([]SyncFailure, error) {
-	rows, err := q.db.QueryContext(ctx, listSyncFailures, runID)
+	rows, err := q.db.Query(ctx, listSyncFailures, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -2530,9 +2444,6 @@ func (q *Queries) ListSyncFailures(ctx context.Context, runID int64) ([]SyncFail
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2549,7 +2460,7 @@ SELECT
     video_id,
     stage
 FROM sync_failures
-WHERE run_id BETWEEN ?1 AND ?2
+WHERE run_id BETWEEN $1 AND $2
 ORDER BY run_id, sync_failure_id
 `
 
@@ -2560,7 +2471,7 @@ type ListSyncFailuresBetweenParams struct {
 
 // The failures of every run from first_run_id to last_run_id, both included.
 func (q *Queries) ListSyncFailuresBetween(ctx context.Context, arg ListSyncFailuresBetweenParams) ([]SyncFailure, error) {
-	rows, err := q.db.QueryContext(ctx, listSyncFailuresBetween, arg.FirstRunID, arg.LastRunID)
+	rows, err := q.db.Query(ctx, listSyncFailuresBetween, arg.FirstRunID, arg.LastRunID)
 	if err != nil {
 		return nil, err
 	}
@@ -2579,9 +2490,6 @@ func (q *Queries) ListSyncFailuresBetween(ctx context.Context, arg ListSyncFailu
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2614,9 +2522,9 @@ SELECT
     is_enrichment_paused,
     probe_misses
 FROM sync_runs
-WHERE run_id < ?1
+WHERE run_id < $1
 ORDER BY run_id DESC
-LIMIT ?2
+LIMIT $2::BIGINT
 `
 
 type ListSyncRunsBeforeParams struct {
@@ -2626,7 +2534,7 @@ type ListSyncRunsBeforeParams struct {
 
 // The runs before the run run_id, newest first.
 func (q *Queries) ListSyncRunsBefore(ctx context.Context, arg ListSyncRunsBeforeParams) ([]SyncRun, error) {
-	rows, err := q.db.QueryContext(ctx, listSyncRunsBefore, arg.RunID, arg.MaxRows)
+	rows, err := q.db.Query(ctx, listSyncRunsBefore, arg.RunID, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -2662,9 +2570,6 @@ func (q *Queries) ListSyncRunsBefore(ctx context.Context, arg ListSyncRunsBefore
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -2674,11 +2579,11 @@ func (q *Queries) ListSyncRunsBefore(ctx context.Context, arg ListSyncRunsBefore
 const listTagCounts = `-- name: ListTagCounts :many
 SELECT
     rt.tag,
-    CAST(count(DISTINCT r.video_id) AS INTEGER) AS videos
+    CAST(count(DISTINCT r.video_id) AS BIGINT) AS videos
 FROM rating_tags AS rt
 INNER JOIN ratings AS r ON rt.rating_id = r.rating_id
 GROUP BY rt.tag
-ORDER BY videos DESC, rt.tag
+ORDER BY videos DESC, rt.tag COLLATE "C"
 `
 
 type ListTagCountsRow struct {
@@ -2688,7 +2593,7 @@ type ListTagCountsRow struct {
 
 // Every tag with how many videos carry it, most carried first.
 func (q *Queries) ListTagCounts(ctx context.Context) ([]ListTagCountsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listTagCounts)
+	rows, err := q.db.Query(ctx, listTagCounts)
 	if err != nil {
 		return nil, err
 	}
@@ -2700,9 +2605,6 @@ func (q *Queries) ListTagCounts(ctx context.Context) ([]ListTagCountsRow, error)
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2717,7 +2619,7 @@ SELECT
     rt.tag
 FROM rating_tags AS rt
 INNER JOIN ratings AS r ON rt.rating_id = r.rating_id
-WHERE rt.rating_id IN (/*SLICE:rating_ids*/?)
+WHERE rt.rating_id = ANY($1::TEXT [])
 `
 
 type ListTagsOfRatingsRow struct {
@@ -2728,17 +2630,7 @@ type ListTagsOfRatingsRow struct {
 
 // The tags of the ratings rating_ids names, in no order.
 func (q *Queries) ListTagsOfRatings(ctx context.Context, ratingIds []string) ([]ListTagsOfRatingsRow, error) {
-	query := listTagsOfRatings
-	var queryParams []interface{}
-	if len(ratingIds) > 0 {
-		for _, v := range ratingIds {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:rating_ids*/?", strings.Repeat(",?", len(ratingIds))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:rating_ids*/?", "NULL", 1)
-	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	rows, err := q.db.Query(ctx, listTagsOfRatings, ratingIds)
 	if err != nil {
 		return nil, err
 	}
@@ -2750,9 +2642,6 @@ func (q *Queries) ListTagsOfRatings(ctx context.Context, ratingIds []string) ([]
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2769,7 +2658,7 @@ SELECT
     raw_text,
     source
 FROM tracks
-ORDER BY video_id, position
+ORDER BY video_id COLLATE "C", position
 `
 
 type ListTrackTextsRow struct {
@@ -2784,7 +2673,7 @@ type ListTrackTextsRow struct {
 // Every stored track's text as it was read, and the artist and title parsed
 // from it, a video's tracks together and in order.
 func (q *Queries) ListTrackTexts(ctx context.Context) ([]ListTrackTextsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listTrackTexts)
+	rows, err := q.db.Query(ctx, listTrackTexts)
 	if err != nil {
 		return nil, err
 	}
@@ -2804,9 +2693,6 @@ func (q *Queries) ListTrackTexts(ctx context.Context) ([]ListTrackTextsRow, erro
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -2825,12 +2711,12 @@ SELECT
     raw_text,
     source
 FROM tracks
-WHERE video_id = ?
+WHERE video_id = $1
 ORDER BY position
 `
 
 func (q *Queries) ListTracks(ctx context.Context, videoID string) ([]Track, error) {
-	rows, err := q.db.QueryContext(ctx, listTracks, videoID)
+	rows, err := q.db.Query(ctx, listTracks, videoID)
 	if err != nil {
 		return nil, err
 	}
@@ -2853,9 +2739,6 @@ func (q *Queries) ListTracks(ctx context.Context, videoID string) ([]Track, erro
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -2866,7 +2749,7 @@ const listVideoArtists = `-- name: ListVideoArtists :many
 SELECT
     video_id,
     artist,
-    CAST(count(*) AS INTEGER) AS appearances
+    CAST(count(*) AS BIGINT) AS appearances
 FROM tracks
 WHERE artist IS NOT NULL AND artist != ''
 GROUP BY video_id, artist
@@ -2882,7 +2765,7 @@ type ListVideoArtistsRow struct {
 // One video's are ListArtistsOfVideo, a separate query because a filter that
 // may be NULL cannot be answered from the index.
 func (q *Queries) ListVideoArtists(ctx context.Context) ([]ListVideoArtistsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listVideoArtists)
+	rows, err := q.db.Query(ctx, listVideoArtists)
 	if err != nil {
 		return nil, err
 	}
@@ -2895,9 +2778,6 @@ func (q *Queries) ListVideoArtists(ctx context.Context) ([]ListVideoArtistsRow, 
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -2909,7 +2789,7 @@ SELECT
     video_id,
     is_unavailable
 FROM videos
-WHERE video_id IN (/*SLICE:video_ids*/?)
+WHERE video_id = ANY($1::TEXT [])
 `
 
 type ListVideoAvailabilityRow struct {
@@ -2919,17 +2799,7 @@ type ListVideoAvailabilityRow struct {
 
 // Each of video_ids the store holds, and whether it is unavailable.
 func (q *Queries) ListVideoAvailability(ctx context.Context, videoIds []string) ([]ListVideoAvailabilityRow, error) {
-	query := listVideoAvailability
-	var queryParams []interface{}
-	if len(videoIds) > 0 {
-		for _, v := range videoIds {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:video_ids*/?", strings.Repeat(",?", len(videoIds))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:video_ids*/?", "NULL", 1)
-	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	rows, err := q.db.Query(ctx, listVideoAvailability, videoIds)
 	if err != nil {
 		return nil, err
 	}
@@ -2942,9 +2812,6 @@ func (q *Queries) ListVideoAvailability(ctx context.Context, videoIds []string) 
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -2954,14 +2821,11 @@ func (q *Queries) ListVideoAvailability(ctx context.Context, videoIds []string) 
 const listVideoOpinions = `-- name: ListVideoOpinions :many
 SELECT
     r.video_id,
-    CAST(sum(r.kind = 'like') AS INTEGER) AS likes,
-    CAST(sum(r.kind = 'dislike') AS INTEGER) AS dislikes,
-    CAST(sum(r.kind = 'note') AS INTEGER) AS notes,
-    CAST(coalesce(group_concat(r.message, char(10)), '') AS TEXT) AS messages
-FROM (
-    SELECT rating_id, video_id, kind, message, rated_ts, position_seconds, is_position_estimated FROM ratings
-    ORDER BY rated_ts, rating_id
-) AS r
+    CAST(count(*) FILTER (WHERE r.kind = 'like') AS BIGINT) AS likes,
+    CAST(count(*) FILTER (WHERE r.kind = 'dislike') AS BIGINT) AS dislikes,
+    CAST(count(*) FILTER (WHERE r.kind = 'note') AS BIGINT) AS notes,
+    CAST(coalesce(string_agg(r.message, E'\n' ORDER BY r.rated_ts, r.rating_id COLLATE "C"), '') AS TEXT) AS messages
+FROM ratings AS r
 GROUP BY r.video_id
 `
 
@@ -2978,7 +2842,7 @@ type ListVideoOpinionsRow struct {
 // ListOpinionsOfVideo, a separate query because a filter that may be NULL
 // cannot be answered from the index.
 func (q *Queries) ListVideoOpinions(ctx context.Context) ([]ListVideoOpinionsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listVideoOpinions)
+	rows, err := q.db.Query(ctx, listVideoOpinions)
 	if err != nil {
 		return nil, err
 	}
@@ -2996,9 +2860,6 @@ func (q *Queries) ListVideoOpinions(ctx context.Context) ([]ListVideoOpinionsRow
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -3023,7 +2884,7 @@ type ListVideoPlaylistsRow struct {
 
 // Every playlist holding each video, in no order.
 func (q *Queries) ListVideoPlaylists(ctx context.Context) ([]ListVideoPlaylistsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listVideoPlaylists)
+	rows, err := q.db.Query(ctx, listVideoPlaylists)
 	if err != nil {
 		return nil, err
 	}
@@ -3036,9 +2897,6 @@ func (q *Queries) ListVideoPlaylists(ctx context.Context) ([]ListVideoPlaylistsR
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -3050,7 +2908,7 @@ SELECT
     video_id,
     title
 FROM videos
-ORDER BY video_id
+ORDER BY video_id COLLATE "C"
 `
 
 type ListVideoReferencesRow struct {
@@ -3060,7 +2918,7 @@ type ListVideoReferencesRow struct {
 
 // Every stored video by the two things a request can name it with.
 func (q *Queries) ListVideoReferences(ctx context.Context) ([]ListVideoReferencesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listVideoReferences)
+	rows, err := q.db.Query(ctx, listVideoReferences)
 	if err != nil {
 		return nil, err
 	}
@@ -3072,9 +2930,6 @@ func (q *Queries) ListVideoReferences(ctx context.Context) ([]ListVideoReference
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -3088,19 +2943,19 @@ FROM videos AS v
 INNER JOIN playlist_entries AS pe ON v.video_id = pe.video_id
 LEFT JOIN enrich_failures AS f ON v.video_id = f.video_id
 WHERE
-    v.is_unavailable = 0
+    NOT v.is_unavailable
     AND NOT EXISTS (SELECT 1 FROM tracks AS t WHERE t.video_id = v.video_id)
     AND (
         (v.enriched_ts IS NULL AND f.video_id IS NULL)
-        OR f.retry_ts <= ?1
+        OR f.retry_ts <= $1
     )
 GROUP BY v.video_id
 ORDER BY max(pe.entry_id) DESC
-LIMIT ?2
+LIMIT $2::BIGINT
 `
 
 type ListVideosToEnrichParams struct {
-	Now       sql.NullString
+	Now       sql.NullTime
 	MaxVideos int64
 }
 
@@ -3114,7 +2969,7 @@ type ListVideosToEnrichParams struct {
 // whose tracklist was posted after it was is read again, and a video carrying
 // tracks from somewhere other than a read is left alone.
 func (q *Queries) ListVideosToEnrich(ctx context.Context, arg ListVideosToEnrichParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listVideosToEnrich, arg.Now, arg.MaxVideos)
+	rows, err := q.db.Query(ctx, listVideosToEnrich, arg.Now, arg.MaxVideos)
 	if err != nil {
 		return nil, err
 	}
@@ -3126,9 +2981,6 @@ func (q *Queries) ListVideosToEnrich(ctx context.Context, arg ListVideosToEnrich
 			return nil, err
 		}
 		items = append(items, video_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -3140,10 +2992,10 @@ const listVideosWithoutLength = `-- name: ListVideosWithoutLength :many
 SELECT v.video_id
 FROM videos AS v
 INNER JOIN playlist_entries AS pe ON v.video_id = pe.video_id
-WHERE v.duration_seconds IS NULL AND v.is_unavailable = 0
+WHERE v.duration_seconds IS NULL AND NOT v.is_unavailable
 GROUP BY v.video_id
 ORDER BY max(pe.entry_id) DESC
-LIMIT ?1
+LIMIT $1::BIGINT
 `
 
 // At most max_rows of the videos some playlist holds that play and that the
@@ -3153,7 +3005,7 @@ LIMIT ?1
 // A video YouTube reports no length for, a live or upcoming stream, is asked
 // for on every run until it has one.
 func (q *Queries) ListVideosWithoutLength(ctx context.Context, maxRows int64) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listVideosWithoutLength, maxRows)
+	rows, err := q.db.Query(ctx, listVideosWithoutLength, maxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -3166,9 +3018,6 @@ func (q *Queries) ListVideosWithoutLength(ctx context.Context, maxRows int64) ([
 		}
 		items = append(items, video_id)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -3177,7 +3026,7 @@ func (q *Queries) ListVideosWithoutLength(ctx context.Context, maxRows int64) ([
 
 const parkBaseTail = `-- name: ParkBaseTail :exec
 UPDATE base_items SET position = -1 - position
-WHERE playlist_id = ?1 AND position >= ?2
+WHERE playlist_id = $1 AND position >= $2
 `
 
 type ParkBaseTailParams struct {
@@ -3186,16 +3035,17 @@ type ParkBaseTailParams struct {
 }
 
 // Moves a playlist's base items from from_position on to negative positions,
-// each its own, in reverse order. SQLite checks UNIQUE (playlist_id, position)
-// row by row, so shifting the items in place could collide midway.
+// each its own, in reverse order. Postgres checks a UNIQUE constraint that is
+// not deferrable row by row, so shifting the items in place could collide
+// midway.
 func (q *Queries) ParkBaseTail(ctx context.Context, arg ParkBaseTailParams) error {
-	_, err := q.db.ExecContext(ctx, parkBaseTail, arg.PlaylistID, arg.FromPosition)
+	_, err := q.db.Exec(ctx, parkBaseTail, arg.PlaylistID, arg.FromPosition)
 	return err
 }
 
 const placeParkedBaseTail = `-- name: PlaceParkedBaseTail :exec
-UPDATE base_items SET position = CAST(?1 AS INTEGER) - 1 - position
-WHERE playlist_id = ?2 AND position < 0
+UPDATE base_items SET position = CAST($1 AS BIGINT) - 1 - position
+WHERE playlist_id = $2 AND position < 0
 `
 
 type PlaceParkedBaseTailParams struct {
@@ -3206,13 +3056,13 @@ type PlaceParkedBaseTailParams struct {
 // Moves the base items ParkBaseTail parked back to their positions, each moved
 // by shift.
 func (q *Queries) PlaceParkedBaseTail(ctx context.Context, arg PlaceParkedBaseTailParams) error {
-	_, err := q.db.ExecContext(ctx, placeParkedBaseTail, arg.Shift, arg.PlaylistID)
+	_, err := q.db.Exec(ctx, placeParkedBaseTail, arg.Shift, arg.PlaylistID)
 	return err
 }
 
 const recordVideoReadStarted = `-- name: RecordVideoReadStarted :exec
 INSERT INTO latest_video_read (latest_id, video_id, started_ts)
-VALUES (1, ?1, ?2)
+VALUES (1, $1, $2)
 ON CONFLICT (latest_id) DO UPDATE SET
     video_id = excluded.video_id,
     started_ts = excluded.started_ts
@@ -3220,47 +3070,47 @@ ON CONFLICT (latest_id) DO UPDATE SET
 
 type RecordVideoReadStartedParams struct {
 	VideoID   string
-	StartedTs string
+	StartedTs time.Time
 }
 
 // Records that enrichment is about to send a read of the video.
 func (q *Queries) RecordVideoReadStarted(ctx context.Context, arg RecordVideoReadStartedParams) error {
-	_, err := q.db.ExecContext(ctx, recordVideoReadStarted, arg.VideoID, arg.StartedTs)
+	_, err := q.db.Exec(ctx, recordVideoReadStarted, arg.VideoID, arg.StartedTs)
 	return err
 }
 
 const recordYouTubeSessionOK = `-- name: RecordYouTubeSessionOK :exec
 UPDATE youtube_session SET
-    cookie_jar = ?1,
-    last_ok_ts = ?2
+    cookie_jar = $1,
+    last_ok_ts = $2
 WHERE session_id = 1
 `
 
 type RecordYouTubeSessionOKParams struct {
 	CookieJar string
-	ReadTs    sql.NullString
+	ReadTs    sql.NullTime
 }
 
 // Keeps the jar yt-dlp wrote back after a read YouTube answered signed in.
 func (q *Queries) RecordYouTubeSessionOK(ctx context.Context, arg RecordYouTubeSessionOKParams) error {
-	_, err := q.db.ExecContext(ctx, recordYouTubeSessionOK, arg.CookieJar, arg.ReadTs)
+	_, err := q.db.Exec(ctx, recordYouTubeSessionOK, arg.CookieJar, arg.ReadTs)
 	return err
 }
 
 const recordYouTubeSessionRefused = `-- name: RecordYouTubeSessionRefused :exec
 UPDATE youtube_session SET
-    last_refused_ts = ?1,
-    last_error = ?2
+    last_refused_ts = $1,
+    last_error = $2
 WHERE session_id = 1
 `
 
 type RecordYouTubeSessionRefusedParams struct {
-	ReadTs    sql.NullString
+	ReadTs    sql.NullTime
 	LastError sql.NullString
 }
 
 func (q *Queries) RecordYouTubeSessionRefused(ctx context.Context, arg RecordYouTubeSessionRefusedParams) error {
-	_, err := q.db.ExecContext(ctx, recordYouTubeSessionRefused, arg.ReadTs, arg.LastError)
+	_, err := q.db.Exec(ctx, recordYouTubeSessionRefused, arg.ReadTs, arg.LastError)
 	return err
 }
 
@@ -3268,7 +3118,7 @@ const seedVideo = `-- name: SeedVideo :exec
 INSERT INTO videos (
     video_id, title, channel_title, duration_seconds, description, upload_date, is_unavailable, enriched_ts
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (video_id) DO UPDATE SET
     title = excluded.title,
     channel_title = excluded.channel_title,
@@ -3287,14 +3137,14 @@ type SeedVideoParams struct {
 	Description     sql.NullString
 	UploadDate      sql.NullString
 	IsUnavailable   bool
-	EnrichedTs      sql.NullString
+	EnrichedTs      sql.NullTime
 }
 
 // Writes every column of a video, which is how a test sets one up. Nothing the
 // server runs calls it: a caller holding some of a video's columns would
 // overwrite the rest.
 func (q *Queries) SeedVideo(ctx context.Context, arg SeedVideoParams) error {
-	_, err := q.db.ExecContext(ctx, seedVideo,
+	_, err := q.db.Exec(ctx, seedVideo,
 		arg.VideoID,
 		arg.Title,
 		arg.ChannelTitle,
@@ -3307,9 +3157,31 @@ func (q *Queries) SeedVideo(ctx context.Context, arg SeedVideoParams) error {
 	return err
 }
 
+const serverLockHolder = `-- name: ServerLockHolder :one
+SELECT a.application_name
+FROM pg_catalog.pg_locks AS l
+INNER JOIN pg_catalog.pg_stat_activity AS a ON l.pid = a.pid
+WHERE
+    l.locktype = 'advisory'
+    AND l.granted
+    AND l.objsubid = 1
+    AND l.database = (SELECT d.oid FROM pg_catalog.pg_database AS d WHERE d.datname = current_database())
+    AND ((l.classid::BIGINT << 32) | l.objid::BIGINT) = $1::BIGINT
+LIMIT 1
+`
+
+// The application name of the session holding the server lock. A key of one
+// bigint is held as its high half in classid and its low half in objid.
+func (q *Queries) ServerLockHolder(ctx context.Context, lockKey int64) (sql.NullString, error) {
+	row := q.db.QueryRow(ctx, serverLockHolder, lockKey)
+	var application_name sql.NullString
+	err := row.Scan(&application_name)
+	return application_name, err
+}
+
 const setEntryItem = `-- name: SetEntryItem :execrows
-UPDATE playlist_entries SET item_id = ?1
-WHERE entry_id = ?2
+UPDATE playlist_entries SET item_id = $1
+WHERE entry_id = $2
 `
 
 type SetEntryItemParams struct {
@@ -3320,16 +3192,16 @@ type SetEntryItemParams struct {
 // Records the YouTube item an entry is held in, and changes nothing when no
 // entry has the id.
 func (q *Queries) SetEntryItem(ctx context.Context, arg SetEntryItemParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setEntryItem, arg.ItemID, arg.EntryID)
+	result, err := q.db.Exec(ctx, setEntryItem, arg.ItemID, arg.EntryID)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	return result.RowsAffected(), nil
 }
 
 const setPlaylistReadCount = `-- name: SetPlaylistReadCount :exec
-UPDATE playlists SET read_item_count = ?1
-WHERE playlist_id = ?2
+UPDATE playlists SET read_item_count = $1
+WHERE playlist_id = $2
 `
 
 type SetPlaylistReadCountParams struct {
@@ -3340,30 +3212,30 @@ type SetPlaylistReadCountParams struct {
 // Records the count the listing gave a playlist before a read of it that
 // merged.
 func (q *Queries) SetPlaylistReadCount(ctx context.Context, arg SetPlaylistReadCountParams) error {
-	_, err := q.db.ExecContext(ctx, setPlaylistReadCount, arg.ReadItemCount, arg.PlaylistID)
+	_, err := q.db.Exec(ctx, setPlaylistReadCount, arg.ReadItemCount, arg.PlaylistID)
 	return err
 }
 
 const setPlaylistReadTs = `-- name: SetPlaylistReadTs :exec
-UPDATE playlists SET read_ts = ?1
-WHERE playlist_id = ?2
+UPDATE playlists SET read_ts = $1
+WHERE playlist_id = $2
 `
 
 type SetPlaylistReadTsParams struct {
-	ReadTs     sql.NullString
+	ReadTs     sql.NullTime
 	PlaylistID string
 }
 
 // Records when a sync took up a read of a playlist's items, whatever the read
 // did.
 func (q *Queries) SetPlaylistReadTs(ctx context.Context, arg SetPlaylistReadTsParams) error {
-	_, err := q.db.ExecContext(ctx, setPlaylistReadTs, arg.ReadTs, arg.PlaylistID)
+	_, err := q.db.Exec(ctx, setPlaylistReadTs, arg.ReadTs, arg.PlaylistID)
 	return err
 }
 
 const setPlaylistSort = `-- name: SetPlaylistSort :exec
-UPDATE playlists SET sort = ?1
-WHERE playlist_id = ?2
+UPDATE playlists SET sort = $1
+WHERE playlist_id = $2
 `
 
 type SetPlaylistSortParams struct {
@@ -3372,13 +3244,13 @@ type SetPlaylistSortParams struct {
 }
 
 func (q *Queries) SetPlaylistSort(ctx context.Context, arg SetPlaylistSortParams) error {
-	_, err := q.db.ExecContext(ctx, setPlaylistSort, arg.Sort, arg.PlaylistID)
+	_, err := q.db.Exec(ctx, setPlaylistSort, arg.Sort, arg.PlaylistID)
 	return err
 }
 
 const setRefusedWrite = `-- name: SetRefusedWrite :exec
-UPDATE playlists SET refused_write_id = ?1
-WHERE playlist_id = ?2
+UPDATE playlists SET refused_write_id = $1
+WHERE playlist_id = $2
 `
 
 type SetRefusedWriteParams struct {
@@ -3387,13 +3259,13 @@ type SetRefusedWriteParams struct {
 }
 
 func (q *Queries) SetRefusedWrite(ctx context.Context, arg SetRefusedWriteParams) error {
-	_, err := q.db.ExecContext(ctx, setRefusedWrite, arg.RefusedWriteID, arg.PlaylistID)
+	_, err := q.db.Exec(ctx, setRefusedWrite, arg.RefusedWriteID, arg.PlaylistID)
 	return err
 }
 
 const setTrackArtistAndTitle = `-- name: SetTrackArtistAndTitle :exec
-UPDATE tracks SET artist = ?1, title = ?2
-WHERE track_id = ?3
+UPDATE tracks SET artist = $1, title = $2
+WHERE track_id = $3
 `
 
 type SetTrackArtistAndTitleParams struct {
@@ -3403,13 +3275,13 @@ type SetTrackArtistAndTitleParams struct {
 }
 
 func (q *Queries) SetTrackArtistAndTitle(ctx context.Context, arg SetTrackArtistAndTitleParams) error {
-	_, err := q.db.ExecContext(ctx, setTrackArtistAndTitle, arg.Artist, arg.Title, arg.TrackID)
+	_, err := q.db.Exec(ctx, setTrackArtistAndTitle, arg.Artist, arg.Title, arg.TrackID)
 	return err
 }
 
 const setUnansweredWrite = `-- name: SetUnansweredWrite :exec
-UPDATE playlists SET unanswered_write_id = ?1
-WHERE playlist_id = ?2
+UPDATE playlists SET unanswered_write_id = $1
+WHERE playlist_id = $2
 `
 
 type SetUnansweredWriteParams struct {
@@ -3418,24 +3290,24 @@ type SetUnansweredWriteParams struct {
 }
 
 func (q *Queries) SetUnansweredWrite(ctx context.Context, arg SetUnansweredWriteParams) error {
-	_, err := q.db.ExecContext(ctx, setUnansweredWrite, arg.UnansweredWriteID, arg.PlaylistID)
+	_, err := q.db.Exec(ctx, setUnansweredWrite, arg.UnansweredWriteID, arg.PlaylistID)
 	return err
 }
 
 const setVideoEnrichment = `-- name: SetVideoEnrichment :execrows
 UPDATE videos SET
-    duration_seconds = coalesce(?1, duration_seconds),
-    description = ?2,
-    upload_date = ?3,
-    enriched_ts = ?4
-WHERE video_id = ?5
+    duration_seconds = coalesce($1, duration_seconds),
+    description = $2,
+    upload_date = $3,
+    enriched_ts = $4
+WHERE video_id = $5
 `
 
 type SetVideoEnrichmentParams struct {
 	DurationSeconds sql.NullInt64
 	Description     sql.NullString
 	UploadDate      sql.NullString
-	EnrichedTs      sql.NullString
+	EnrichedTs      sql.NullTime
 	VideoID         string
 }
 
@@ -3443,7 +3315,7 @@ type SetVideoEnrichmentParams struct {
 // when enrichment read it. A read that reports no length keeps the one the
 // store holds.
 func (q *Queries) SetVideoEnrichment(ctx context.Context, arg SetVideoEnrichmentParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setVideoEnrichment,
+	result, err := q.db.Exec(ctx, setVideoEnrichment,
 		arg.DurationSeconds,
 		arg.Description,
 		arg.UploadDate,
@@ -3453,12 +3325,12 @@ func (q *Queries) SetVideoEnrichment(ctx context.Context, arg SetVideoEnrichment
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	return result.RowsAffected(), nil
 }
 
 const setVideoLength = `-- name: SetVideoLength :exec
-UPDATE videos SET duration_seconds = ?1
-WHERE video_id = ?2 AND duration_seconds IS NULL
+UPDATE videos SET duration_seconds = $1
+WHERE video_id = $2 AND duration_seconds IS NULL
 `
 
 type SetVideoLengthParams struct {
@@ -3468,13 +3340,13 @@ type SetVideoLengthParams struct {
 
 // Stores the length of a video the store holds none for.
 func (q *Queries) SetVideoLength(ctx context.Context, arg SetVideoLengthParams) error {
-	_, err := q.db.ExecContext(ctx, setVideoLength, arg.DurationSeconds, arg.VideoID)
+	_, err := q.db.Exec(ctx, setVideoLength, arg.DurationSeconds, arg.VideoID)
 	return err
 }
 
 const setYouTubeSession = `-- name: SetYouTubeSession :exec
 INSERT INTO youtube_session (session_id, cookie_jar, stored_ts, last_ok_ts, last_refused_ts, last_error)
-VALUES (1, ?1, ?2, ?2, NULL, NULL)
+VALUES (1, $1, $2, $2, NULL, NULL)
 ON CONFLICT (session_id) DO UPDATE SET
     cookie_jar = excluded.cookie_jar,
     stored_ts = excluded.stored_ts,
@@ -3485,32 +3357,32 @@ ON CONFLICT (session_id) DO UPDATE SET
 
 type SetYouTubeSessionParams struct {
 	CookieJar string
-	StoredTs  string
+	StoredTs  time.Time
 }
 
 // Replaces the session with a new cookie jar, read signed in at stored_ts.
 func (q *Queries) SetYouTubeSession(ctx context.Context, arg SetYouTubeSessionParams) error {
-	_, err := q.db.ExecContext(ctx, setYouTubeSession, arg.CookieJar, arg.StoredTs)
+	_, err := q.db.Exec(ctx, setYouTubeSession, arg.CookieJar, arg.StoredTs)
 	return err
 }
 
 const settleYouTubeWrite = `-- name: SettleYouTubeWrite :execrows
 UPDATE youtube_writes SET
-    playlist_id = ?1,
-    item_id = coalesce(?2, item_id),
-    outcome = ?3,
-    settled_ts = ?4,
-    requests = ?5,
-    units = ?6,
-    error = ?7
-WHERE write_id = ?8 AND outcome = 'pending'
+    playlist_id = $1,
+    item_id = coalesce($2, item_id),
+    outcome = $3,
+    settled_ts = $4,
+    requests = $5,
+    units = $6,
+    error = $7
+WHERE write_id = $8 AND outcome = 'pending'
 `
 
 type SettleYouTubeWriteParams struct {
 	PlaylistID sql.NullString
 	ItemID     sql.NullString
 	Outcome    string
-	SettledTs  sql.NullString
+	SettledTs  sql.NullTime
 	Requests   sql.NullInt64
 	Units      sql.NullInt64
 	Error      sql.NullString
@@ -3520,7 +3392,7 @@ type SettleYouTubeWriteParams struct {
 // Records how a pending write ended, and changes nothing for a write already
 // settled.
 func (q *Queries) SettleYouTubeWrite(ctx context.Context, arg SettleYouTubeWriteParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, settleYouTubeWrite,
+	result, err := q.db.Exec(ctx, settleYouTubeWrite,
 		arg.PlaylistID,
 		arg.ItemID,
 		arg.Outcome,
@@ -3533,17 +3405,17 @@ func (q *Queries) SettleYouTubeWrite(ctx context.Context, arg SettleYouTubeWrite
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	return result.RowsAffected(), nil
 }
 
 const sumRunReadUnits = `-- name: SumRunReadUnits :one
-SELECT CAST(coalesce(sum(units - write_units), 0) AS INTEGER) FROM sync_runs
-WHERE quota_date = ?
+SELECT CAST(coalesce(sum(units - write_units), 0) AS BIGINT) FROM sync_runs
+WHERE quota_date = $1
 `
 
 // The units the sync runs on quota_date spent reading.
 func (q *Queries) SumRunReadUnits(ctx context.Context, quotaDate string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, sumRunReadUnits, quotaDate)
+	row := q.db.QueryRow(ctx, sumRunReadUnits, quotaDate)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -3551,10 +3423,10 @@ func (q *Queries) SumRunReadUnits(ctx context.Context, quotaDate string) (int64,
 
 const sumRunsSince = `-- name: SumRunsSince :one
 SELECT
-    CAST(coalesce(sum(video_reads), 0) AS INTEGER) AS video_reads,
-    CAST(coalesce(sum(probe_misses), 0) AS INTEGER) AS probe_misses
+    CAST(coalesce(sum(video_reads), 0) AS BIGINT) AS video_reads,
+    CAST(coalesce(sum(probe_misses), 0) AS BIGINT) AS probe_misses
 FROM sync_runs
-WHERE finished_ts > ?1
+WHERE finished_ts > $1
 `
 
 type SumRunsSinceRow struct {
@@ -3564,8 +3436,8 @@ type SumRunsSinceRow struct {
 
 // The tracklist reads and the probe misses of the runs that finished after
 // since.
-func (q *Queries) SumRunsSince(ctx context.Context, since string) (SumRunsSinceRow, error) {
-	row := q.db.QueryRowContext(ctx, sumRunsSince, since)
+func (q *Queries) SumRunsSince(ctx context.Context, since time.Time) (SumRunsSinceRow, error) {
+	row := q.db.QueryRow(ctx, sumRunsSince, since)
 	var i SumRunsSinceRow
 	err := row.Scan(&i.VideoReads, &i.ProbeMisses)
 	return i, err
@@ -3574,11 +3446,11 @@ func (q *Queries) SumRunsSince(ctx context.Context, since string) (SumRunsSinceR
 const sumServiceCallUnits = `-- name: SumServiceCallUnits :many
 SELECT
     client_id,
-    CAST(sum(units) AS INTEGER) AS units
+    CAST(sum(units) AS BIGINT) AS units
 FROM youtube_service_calls
-WHERE quota_date = ?
+WHERE quota_date = $1
 GROUP BY client_id
-ORDER BY client_id
+ORDER BY client_id COLLATE "C"
 `
 
 type SumServiceCallUnitsRow struct {
@@ -3588,7 +3460,7 @@ type SumServiceCallUnitsRow struct {
 
 // The units each service client's calls on quota_date cost.
 func (q *Queries) SumServiceCallUnits(ctx context.Context, quotaDate string) ([]SumServiceCallUnitsRow, error) {
-	rows, err := q.db.QueryContext(ctx, sumServiceCallUnits, quotaDate)
+	rows, err := q.db.Query(ctx, sumServiceCallUnits, quotaDate)
 	if err != nil {
 		return nil, err
 	}
@@ -3601,9 +3473,6 @@ func (q *Queries) SumServiceCallUnits(ctx context.Context, quotaDate string) ([]
 		}
 		items = append(items, i)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -3612,10 +3481,10 @@ func (q *Queries) SumServiceCallUnits(ctx context.Context, quotaDate string) ([]
 
 const sumWriteUnits = `-- name: SumWriteUnits :one
 SELECT
-    CAST(coalesce(sum(units), 0) AS INTEGER) AS units,
-    CAST(coalesce(sum(CASE WHEN outcome = 'pending' THEN 1 ELSE 0 END), 0) AS INTEGER) AS pending
+    CAST(coalesce(sum(units), 0) AS BIGINT) AS units,
+    CAST(coalesce(sum(CASE WHEN outcome = 'pending' THEN 1 ELSE 0 END), 0) AS BIGINT) AS pending
 FROM youtube_writes
-WHERE quota_date = ?
+WHERE quota_date = $1
 `
 
 type SumWriteUnitsRow struct {
@@ -3626,17 +3495,51 @@ type SumWriteUnitsRow struct {
 // The units the writes sent on quota_date cost, and how many of them have not
 // settled, whose cost is not yet recorded.
 func (q *Queries) SumWriteUnits(ctx context.Context, quotaDate string) (SumWriteUnitsRow, error) {
-	row := q.db.QueryRowContext(ctx, sumWriteUnits, quotaDate)
+	row := q.db.QueryRow(ctx, sumWriteUnits, quotaDate)
 	var i SumWriteUnitsRow
 	err := row.Scan(&i.Units, &i.Pending)
 	return i, err
 }
 
+const takeServerLock = `-- name: TakeServerLock :exec
+SELECT pg_advisory_lock($1::BIGINT)
+`
+
+// Waits until no other session holds the server lock, then holds it for this
+// session.
+func (q *Queries) TakeServerLock(ctx context.Context, lockKey int64) error {
+	_, err := q.db.Exec(ctx, takeServerLock, lockKey)
+	return err
+}
+
+const takeWriteLock = `-- name: TakeWriteLock :exec
+SELECT pg_advisory_xact_lock($1::BIGINT)
+`
+
+// Waits for every other write transaction to end, and holds the lock until this
+// one does, so no two write transactions interleave.
+func (q *Queries) TakeWriteLock(ctx context.Context, lockKey int64) error {
+	_, err := q.db.Exec(ctx, takeWriteLock, lockKey)
+	return err
+}
+
+const tryServerLock = `-- name: TryServerLock :one
+SELECT pg_try_advisory_lock($1::BIGINT) AS taken
+`
+
+// Takes the server lock for this session when no other session holds it.
+func (q *Queries) TryServerLock(ctx context.Context, lockKey int64) (bool, error) {
+	row := q.db.QueryRow(ctx, tryServerLock, lockKey)
+	var taken bool
+	err := row.Scan(&taken)
+	return taken, err
+}
+
 const updatePlaylistDetails = `-- name: UpdatePlaylistDetails :execrows
 UPDATE playlists SET
-    title = ?1,
-    description = ?2
-WHERE playlist_id = ?3
+    title = $1,
+    description = $2
+WHERE playlist_id = $3
 `
 
 type UpdatePlaylistDetailsParams struct {
@@ -3648,20 +3551,20 @@ type UpdatePlaylistDetailsParams struct {
 // Sets a stored playlist's title and description, and changes nothing when no
 // playlist has the id.
 func (q *Queries) UpdatePlaylistDetails(ctx context.Context, arg UpdatePlaylistDetailsParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, updatePlaylistDetails, arg.Title, arg.Description, arg.PlaylistID)
+	result, err := q.db.Exec(ctx, updatePlaylistDetails, arg.Title, arg.Description, arg.PlaylistID)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	return result.RowsAffected(), nil
 }
 
 const upsertAvailableVideo = `-- name: UpsertAvailableVideo :exec
 INSERT INTO videos (video_id, title, channel_title, is_unavailable)
-VALUES (?, ?, ?, 0)
+VALUES ($1, $2, $3, FALSE)
 ON CONFLICT (video_id) DO UPDATE SET
     title = excluded.title,
     channel_title = excluded.channel_title,
-    is_unavailable = 0
+    is_unavailable = FALSE
 `
 
 type UpsertAvailableVideoParams struct {
@@ -3673,13 +3576,13 @@ type UpsertAvailableVideoParams struct {
 // Sets what a playlist read reports for a video that plays, and leaves every
 // column enrichment writes as it is.
 func (q *Queries) UpsertAvailableVideo(ctx context.Context, arg UpsertAvailableVideoParams) error {
-	_, err := q.db.ExecContext(ctx, upsertAvailableVideo, arg.VideoID, arg.Title, arg.ChannelTitle)
+	_, err := q.db.Exec(ctx, upsertAvailableVideo, arg.VideoID, arg.Title, arg.ChannelTitle)
 	return err
 }
 
 const upsertEnrichFailure = `-- name: UpsertEnrichFailure :exec
 INSERT INTO enrich_failures (video_id, attempted_ts, reason, attempts, retry_ts)
-VALUES (?, ?, ?, ?, ?)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (video_id) DO UPDATE SET
     attempted_ts = excluded.attempted_ts,
     reason = excluded.reason,
@@ -3689,14 +3592,14 @@ ON CONFLICT (video_id) DO UPDATE SET
 
 type UpsertEnrichFailureParams struct {
 	VideoID     string
-	AttemptedTs string
+	AttemptedTs time.Time
 	Reason      string
 	Attempts    int64
-	RetryTs     sql.NullString
+	RetryTs     sql.NullTime
 }
 
 func (q *Queries) UpsertEnrichFailure(ctx context.Context, arg UpsertEnrichFailureParams) error {
-	_, err := q.db.ExecContext(ctx, upsertEnrichFailure,
+	_, err := q.db.Exec(ctx, upsertEnrichFailure,
 		arg.VideoID,
 		arg.AttemptedTs,
 		arg.Reason,
@@ -3708,7 +3611,7 @@ func (q *Queries) UpsertEnrichFailure(ctx context.Context, arg UpsertEnrichFailu
 
 const upsertPlaylist = `-- name: UpsertPlaylist :exec
 INSERT INTO playlists (playlist_id, title, description, privacy)
-VALUES (?, ?, ?, ?)
+VALUES ($1, $2, $3, $4)
 ON CONFLICT (playlist_id) DO UPDATE SET
     title = excluded.title,
     description = excluded.description,
@@ -3723,7 +3626,7 @@ type UpsertPlaylistParams struct {
 }
 
 func (q *Queries) UpsertPlaylist(ctx context.Context, arg UpsertPlaylistParams) error {
-	_, err := q.db.ExecContext(ctx, upsertPlaylist,
+	_, err := q.db.Exec(ctx, upsertPlaylist,
 		arg.PlaylistID,
 		arg.Title,
 		arg.Description,
@@ -3734,7 +3637,7 @@ func (q *Queries) UpsertPlaylist(ctx context.Context, arg UpsertPlaylistParams) 
 
 const upsertPlaylistPrivacy = `-- name: UpsertPlaylistPrivacy :exec
 INSERT INTO playlist_privacies (privacy, label, description)
-VALUES (?, ?, ?)
+VALUES ($1, $2, $3)
 ON CONFLICT (privacy) DO UPDATE SET
     label = excluded.label,
     description = excluded.description
@@ -3747,13 +3650,13 @@ type UpsertPlaylistPrivacyParams struct {
 }
 
 func (q *Queries) UpsertPlaylistPrivacy(ctx context.Context, arg UpsertPlaylistPrivacyParams) error {
-	_, err := q.db.ExecContext(ctx, upsertPlaylistPrivacy, arg.Privacy, arg.Label, arg.Description)
+	_, err := q.db.Exec(ctx, upsertPlaylistPrivacy, arg.Privacy, arg.Label, arg.Description)
 	return err
 }
 
 const upsertPlaylistSort = `-- name: UpsertPlaylistSort :exec
 INSERT INTO playlist_sorts (sort, label, description)
-VALUES (?, ?, ?)
+VALUES ($1, $2, $3)
 ON CONFLICT (sort) DO UPDATE SET
     label = excluded.label,
     description = excluded.description
@@ -3766,13 +3669,13 @@ type UpsertPlaylistSortParams struct {
 }
 
 func (q *Queries) UpsertPlaylistSort(ctx context.Context, arg UpsertPlaylistSortParams) error {
-	_, err := q.db.ExecContext(ctx, upsertPlaylistSort, arg.Sort, arg.Label, arg.Description)
+	_, err := q.db.Exec(ctx, upsertPlaylistSort, arg.Sort, arg.Label, arg.Description)
 	return err
 }
 
 const upsertSyncOutcome = `-- name: UpsertSyncOutcome :exec
 INSERT INTO sync_outcomes (outcome, label, description)
-VALUES (?, ?, ?)
+VALUES ($1, $2, $3)
 ON CONFLICT (outcome) DO UPDATE SET
     label = excluded.label,
     description = excluded.description
@@ -3785,13 +3688,13 @@ type UpsertSyncOutcomeParams struct {
 }
 
 func (q *Queries) UpsertSyncOutcome(ctx context.Context, arg UpsertSyncOutcomeParams) error {
-	_, err := q.db.ExecContext(ctx, upsertSyncOutcome, arg.Outcome, arg.Label, arg.Description)
+	_, err := q.db.Exec(ctx, upsertSyncOutcome, arg.Outcome, arg.Label, arg.Description)
 	return err
 }
 
 const upsertSyncStage = `-- name: UpsertSyncStage :exec
 INSERT INTO sync_stages (stage, description)
-VALUES (?, ?)
+VALUES ($1, $2)
 ON CONFLICT (stage) DO UPDATE SET description = excluded.description
 `
 
@@ -3801,13 +3704,13 @@ type UpsertSyncStageParams struct {
 }
 
 func (q *Queries) UpsertSyncStage(ctx context.Context, arg UpsertSyncStageParams) error {
-	_, err := q.db.ExecContext(ctx, upsertSyncStage, arg.Stage, arg.Description)
+	_, err := q.db.Exec(ctx, upsertSyncStage, arg.Stage, arg.Description)
 	return err
 }
 
 const upsertTrackSource = `-- name: UpsertTrackSource :exec
 INSERT INTO track_sources (source, label, description)
-VALUES (?, ?, ?)
+VALUES ($1, $2, $3)
 ON CONFLICT (source) DO UPDATE SET
     label = excluded.label,
     description = excluded.description
@@ -3820,15 +3723,15 @@ type UpsertTrackSourceParams struct {
 }
 
 func (q *Queries) UpsertTrackSource(ctx context.Context, arg UpsertTrackSourceParams) error {
-	_, err := q.db.ExecContext(ctx, upsertTrackSource, arg.Source, arg.Label, arg.Description)
+	_, err := q.db.Exec(ctx, upsertTrackSource, arg.Source, arg.Label, arg.Description)
 	return err
 }
 
 const upsertUnavailableVideo = `-- name: UpsertUnavailableVideo :exec
 INSERT INTO videos (video_id, title, channel_title, is_unavailable)
-VALUES (?, ?, '', 1)
+VALUES ($1, $2, '', TRUE)
 ON CONFLICT (video_id) DO UPDATE SET
-    is_unavailable = 1
+    is_unavailable = TRUE
 `
 
 type UpsertUnavailableVideoParams struct {
@@ -3839,13 +3742,13 @@ type UpsertUnavailableVideoParams struct {
 // Records a video a playlist read reports private or deleted. A stored video
 // keeps its title and channel, which YouTube no longer reports.
 func (q *Queries) UpsertUnavailableVideo(ctx context.Context, arg UpsertUnavailableVideoParams) error {
-	_, err := q.db.ExecContext(ctx, upsertUnavailableVideo, arg.VideoID, arg.Title)
+	_, err := q.db.Exec(ctx, upsertUnavailableVideo, arg.VideoID, arg.Title)
 	return err
 }
 
 const upsertYouTubeWriteMethod = `-- name: UpsertYouTubeWriteMethod :exec
 INSERT INTO youtube_write_methods (method, label, description)
-VALUES (?, ?, ?)
+VALUES ($1, $2, $3)
 ON CONFLICT (method) DO UPDATE SET
     label = excluded.label,
     description = excluded.description
@@ -3858,13 +3761,13 @@ type UpsertYouTubeWriteMethodParams struct {
 }
 
 func (q *Queries) UpsertYouTubeWriteMethod(ctx context.Context, arg UpsertYouTubeWriteMethodParams) error {
-	_, err := q.db.ExecContext(ctx, upsertYouTubeWriteMethod, arg.Method, arg.Label, arg.Description)
+	_, err := q.db.Exec(ctx, upsertYouTubeWriteMethod, arg.Method, arg.Label, arg.Description)
 	return err
 }
 
 const upsertYouTubeWriteOutcome = `-- name: UpsertYouTubeWriteOutcome :exec
 INSERT INTO youtube_write_outcomes (outcome, label, description)
-VALUES (?, ?, ?)
+VALUES ($1, $2, $3)
 ON CONFLICT (outcome) DO UPDATE SET
     label = excluded.label,
     description = excluded.description
@@ -3877,6 +3780,6 @@ type UpsertYouTubeWriteOutcomeParams struct {
 }
 
 func (q *Queries) UpsertYouTubeWriteOutcome(ctx context.Context, arg UpsertYouTubeWriteOutcomeParams) error {
-	_, err := q.db.ExecContext(ctx, upsertYouTubeWriteOutcome, arg.Outcome, arg.Label, arg.Description)
+	_, err := q.db.Exec(ctx, upsertYouTubeWriteOutcome, arg.Outcome, arg.Label, arg.Description)
 	return err
 }

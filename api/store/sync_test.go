@@ -1,25 +1,23 @@
-package store
+package store_test
 
 import (
 	"context"
 	"database/sql"
 	"errors"
-	"io/fs"
-	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
-	"github.com/pressly/goose/v3"
-
+	"github.com/datapointchris/ypl/api/store"
 	"github.com/datapointchris/ypl/api/store/generated"
 	"github.com/datapointchris/ypl/api/youtube"
 )
 
 // withPlaylist is a store holding the playlist PLA and the videos a, b and c.
-func withPlaylist(t *testing.T) *Store {
+func withPlaylist(t *testing.T) *store.Store {
 	t.Helper()
 	ctx := context.Background()
-	st, _ := open(t)
+	st := open(t)
 	for _, id := range []string{"a", "b", "c"} {
 		if err := st.Queries.UpsertAvailableVideo(ctx, generated.UpsertAvailableVideoParams{VideoID: id, Title: "Video " + id, ChannelTitle: "Channel"}); err != nil {
 			t.Fatalf("upsert video %s: %v", id, err)
@@ -33,10 +31,10 @@ func withPlaylist(t *testing.T) *Store {
 }
 
 // replaceEntries sets the playlist's order to entries at the revision it holds.
-func replaceEntries(t *testing.T, st *Store, playlist string, entries ...Entry) error {
+func replaceEntries(t *testing.T, st *store.Store, playlist string, entries ...store.Entry) error {
 	t.Helper()
 	ctx := context.Background()
-	return st.InTx(ctx, func(tx *Tx) error {
+	return st.InTx(ctx, func(tx *store.Tx) error {
 		state, err := tx.GetPlaylistState(ctx, playlist)
 		if err != nil {
 			return err
@@ -48,16 +46,16 @@ func replaceEntries(t *testing.T, st *Store, playlist string, entries ...Entry) 
 
 // refuseWrite records a refused push write to the playlist and holds its push
 // on it, returning the write's id.
-func refuseWrite(t *testing.T, st *Store, playlist string) int64 {
+func refuseWrite(t *testing.T, st *store.Store, playlist string) int64 {
 	t.Helper()
 	ctx := context.Background()
 	var id int64
-	err := st.InTx(ctx, func(tx *Tx) error {
+	err := st.InTx(ctx, func(tx *store.Tx) error {
 		var err error
-		if id, err = tx.BeginWrite(ctx, Write{Method: youtube.MethodPlaylistItemsDelete, PlaylistID: playlist, ItemID: "i1", SentAt: sent}); err != nil {
+		if id, err = tx.BeginWrite(ctx, store.Write{Method: youtube.MethodPlaylistItemsDelete, PlaylistID: playlist, ItemID: "i1", SentAt: sent}); err != nil {
 			return err
 		}
-		if err := tx.SettleWrite(ctx, Settlement{WriteID: id, PlaylistID: playlist, Outcome: WriteRefused, SettledAt: sent, Requests: 1, Units: 50, Err: errors.New("forbidden")}); err != nil {
+		if err := tx.SettleWrite(ctx, store.Settlement{WriteID: id, PlaylistID: playlist, Outcome: store.WriteRefused, SettledAt: sent, Requests: 1, Units: 50, Err: errors.New("forbidden")}); err != nil {
 			return err
 		}
 		return tx.SetRefusedWrite(ctx, generated.SetRefusedWriteParams{PlaylistID: playlist, RefusedWriteID: sql.NullInt64{Int64: id, Valid: true}})
@@ -68,7 +66,7 @@ func refuseWrite(t *testing.T, st *Store, playlist string) int64 {
 	return id
 }
 
-func state(t *testing.T, st *Store, playlist string) generated.GetPlaylistStateRow {
+func state(t *testing.T, st *store.Store, playlist string) generated.GetPlaylistStateRow {
 	t.Helper()
 	row, err := st.Queries.GetPlaylistState(context.Background(), playlist)
 	if err != nil {
@@ -77,31 +75,22 @@ func state(t *testing.T, st *Store, playlist string) generated.GetPlaylistStateR
 	return row
 }
 
-func entries(t *testing.T, st *Store, playlist string) []Entry {
+func entries(t *testing.T, st *store.Store, playlist string) []store.Entry {
 	t.Helper()
-	held, err := Entries(context.Background(), st.Queries, playlist)
+	held, err := store.Entries(context.Background(), st.Queries, playlist)
 	if err != nil {
 		t.Fatalf("Entries: %v", err)
 	}
 	return held
 }
 
-func count(t *testing.T, st *Store, table string) int {
-	t.Helper()
-	var n int
-	if err := st.db.QueryRowContext(context.Background(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
-		t.Fatalf("count %s: %v", table, err)
-	}
-	return n
-}
-
 func TestOpenSeedsTheSyncOutcomesAndPlaylistPrivacies(t *testing.T) {
-	st, _ := open(t)
-	if n := count(t, st, "sync_outcomes"); n != len(syncOutcomes) {
-		t.Errorf("sync outcomes = %d, want %d", n, len(syncOutcomes))
+	st := open(t)
+	if n := count(t, st, "sync_outcomes"); n != store.SyncOutcomeCount {
+		t.Errorf("sync outcomes = %d, want %d", n, store.SyncOutcomeCount)
 	}
-	if n := count(t, st, "playlist_privacies"); n != len(playlistPrivacies) {
-		t.Errorf("playlist privacies = %d, want %d", n, len(playlistPrivacies))
+	if n := count(t, st, "playlist_privacies"); n != store.PlaylistPrivacyCount {
+		t.Errorf("playlist privacies = %d, want %d", n, store.PlaylistPrivacyCount)
 	}
 }
 
@@ -109,7 +98,7 @@ func TestOpenSeedsTheSyncOutcomesAndPlaylistPrivacies(t *testing.T) {
 // next id.
 func TestReplaceOrderReplacesTheWholeOrderAndKeepsEachEntrysID(t *testing.T) {
 	st := withPlaylist(t)
-	if err := replaceEntries(t, st, "PLA", Entry{VideoID: "a", ItemID: "i1"}, Entry{VideoID: "b"}); err != nil {
+	if err := replaceEntries(t, st, "PLA", store.Entry{VideoID: "a", ItemID: "i1"}, store.Entry{VideoID: "b"}); err != nil {
 		t.Fatalf("replace: %v", err)
 	}
 	first := entries(t, st, "PLA")
@@ -117,7 +106,7 @@ func TestReplaceOrderReplacesTheWholeOrderAndKeepsEachEntrysID(t *testing.T) {
 		t.Fatalf("entries = %+v, want a with item i1 and a pending b, each with an id", first)
 	}
 
-	second := []Entry{{ID: first[1].ID, VideoID: "b", ItemID: "i2"}, {VideoID: "a"}}
+	second := []store.Entry{{ID: first[1].ID, VideoID: "b", ItemID: "i2"}, {VideoID: "a"}}
 	if err := replaceEntries(t, st, "PLA", second...); err != nil {
 		t.Fatalf("replace: %v", err)
 	}
@@ -131,10 +120,10 @@ func TestReplaceOrderReplacesTheWholeOrderAndKeepsEachEntrysID(t *testing.T) {
 // entry holds, rolls back, so the playlist keeps the order it had.
 func TestAnEntryTheStoreCannotHoldKeepsThePreviousOrder(t *testing.T) {
 	st := withPlaylist(t)
-	if err := replaceEntries(t, st, "PLA", Entry{VideoID: "a", ItemID: "i1"}); err != nil {
+	if err := replaceEntries(t, st, "PLA", store.Entry{VideoID: "a", ItemID: "i1"}); err != nil {
 		t.Fatalf("replace: %v", err)
 	}
-	for name, replacement := range map[string][]Entry{
+	for name, replacement := range map[string][]store.Entry{
 		"an unknown video": {{VideoID: "b", ItemID: "i2"}, {VideoID: "missing"}},
 		"one item twice":   {{VideoID: "b", ItemID: "i2"}, {VideoID: "c", ItemID: "i2"}},
 	} {
@@ -153,16 +142,16 @@ func TestAnEntryTheStoreCannotHoldKeepsThePreviousOrder(t *testing.T) {
 func TestReplaceOrderCountsAChangeToTheOrderOfTheVideos(t *testing.T) {
 	st := withPlaylist(t)
 	ctx := context.Background()
-	replace := func(revision int64, entries ...Entry) (int64, error) {
+	replace := func(revision int64, entries ...store.Entry) (int64, error) {
 		var left int64
-		err := st.InTx(ctx, func(tx *Tx) error {
+		err := st.InTx(ctx, func(tx *store.Tx) error {
 			var err error
 			left, err = tx.ReplaceOrder(ctx, "PLA", revision, entries)
 			return err
 		})
 		return left, err
 	}
-	if revision, err := replace(1, Entry{VideoID: "a", ItemID: "i1"}, Entry{VideoID: "b"}); err != nil || revision != 2 {
+	if revision, err := replace(1, store.Entry{VideoID: "a", ItemID: "i1"}, store.Entry{VideoID: "b"}); err != nil || revision != 2 {
 		t.Fatalf("a new order = revision %d, %v, want 2", revision, err)
 	}
 	held := entries(t, st, "PLA")
@@ -173,11 +162,11 @@ func TestReplaceOrderCountsAChangeToTheOrderOfTheVideos(t *testing.T) {
 	if revision, err := replace(2, held...); err != nil || revision != 2 {
 		t.Fatalf("the same order = revision %d, %v, want 2 kept", revision, err)
 	}
-	if _, err := replace(1, held[1], held[0]); !errors.Is(err, ErrRevisionMoved) {
-		t.Fatalf("a change of the videos' order at revision 1 = %v, want ErrRevisionMoved", err)
+	if _, err := replace(1, held[1], held[0]); !errors.Is(err, store.ErrRevisionMoved) {
+		t.Fatalf("a change of the videos' order at revision 1 = %v, want store.ErrRevisionMoved", err)
 	}
-	if _, err := replace(1, Entry{ID: held[0].ID, VideoID: "a", ItemID: "i9"}, held[1]); !errors.Is(err, ErrRevisionMoved) {
-		t.Fatalf("a change of an entry's item at revision 1 = %v, want ErrRevisionMoved", err)
+	if _, err := replace(1, store.Entry{ID: held[0].ID, VideoID: "a", ItemID: "i9"}, held[1]); !errors.Is(err, store.ErrRevisionMoved) {
+		t.Fatalf("a change of an entry's item at revision 1 = %v, want store.ErrRevisionMoved", err)
 	}
 	if got := entries(t, st, "PLA"); !slices.Equal(got, held) || state(t, st, "PLA").Revision != 2 {
 		t.Fatalf("after the stale change the order is %+v at %d, want %+v at 2", got, state(t, st, "PLA").Revision, held)
@@ -190,13 +179,13 @@ func TestReplaceOrderCountsAChangeToTheOrderOfTheVideos(t *testing.T) {
 func TestReplaceBaseLeavesTheBaseItWasGiven(t *testing.T) {
 	st := withPlaylist(t)
 	ctx := context.Background()
-	i1, i2, i3, i4 := BaseItem{ItemID: "i1", VideoID: "a"}, BaseItem{ItemID: "i2", VideoID: "b"}, BaseItem{ItemID: "i3", VideoID: "a"}, BaseItem{ItemID: "i4", VideoID: "c", Placed: true}
-	placed2 := BaseItem{ItemID: "i2", VideoID: "b", Placed: true}
-	for _, items := range [][]BaseItem{{i1, i2}, {placed2, i3}, {placed2, i4, i3}, {placed2, i3}, {i3}} {
-		if err := st.InTx(ctx, func(tx *Tx) error { return tx.ReplaceBase(ctx, "PLA", items) }); err != nil {
+	i1, i2, i3, i4 := store.BaseItem{ItemID: "i1", VideoID: "a"}, store.BaseItem{ItemID: "i2", VideoID: "b"}, store.BaseItem{ItemID: "i3", VideoID: "a"}, store.BaseItem{ItemID: "i4", VideoID: "c", Placed: true}
+	placed2 := store.BaseItem{ItemID: "i2", VideoID: "b", Placed: true}
+	for _, items := range [][]store.BaseItem{{i1, i2}, {placed2, i3}, {placed2, i4, i3}, {placed2, i3}, {i3}} {
+		if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.ReplaceBase(ctx, "PLA", items) }); err != nil {
 			t.Fatalf("replace the base with %v: %v", items, err)
 		}
-		if got, err := Base(ctx, st.Queries, "PLA"); err != nil || !slices.Equal(got, items) {
+		if got, err := store.Base(ctx, st.Queries, "PLA"); err != nil || !slices.Equal(got, items) {
 			t.Fatalf("base = %v, %v, want %v", got, err, items)
 		}
 	}
@@ -207,41 +196,41 @@ func TestReplaceBaseLeavesTheBaseItWasGiven(t *testing.T) {
 // it.
 func TestAChangeToTheBaseOrTheOrderReleasesTheRefusedWrite(t *testing.T) {
 	ctx := context.Background()
-	base := []BaseItem{{ItemID: "i1", VideoID: "a"}, {ItemID: "i2", VideoID: "b"}}
+	base := []store.BaseItem{{ItemID: "i1", VideoID: "a"}, {ItemID: "i2", VideoID: "b"}}
 	// Each change is made to the order held, at the revision it is at.
 	cases := []struct {
 		name     string
-		change   func(tx *Tx, order []Entry, revision int64) error
+		change   func(tx *store.Tx, order []store.Entry, revision int64) error
 		released bool
 	}{
-		{"the same base", func(tx *Tx, _ []Entry, _ int64) error { return tx.ReplaceBase(ctx, "PLA", base) }, false},
-		{"the same items placed", func(tx *Tx, _ []Entry, _ int64) error {
-			return tx.ReplaceBase(ctx, "PLA", []BaseItem{{ItemID: "i1", VideoID: "a", Placed: true}, {ItemID: "i2", VideoID: "b"}})
+		{"the same base", func(tx *store.Tx, _ []store.Entry, _ int64) error { return tx.ReplaceBase(ctx, "PLA", base) }, false},
+		{"the same items placed", func(tx *store.Tx, _ []store.Entry, _ int64) error {
+			return tx.ReplaceBase(ctx, "PLA", []store.BaseItem{{ItemID: "i1", VideoID: "a", Placed: true}, {ItemID: "i2", VideoID: "b"}})
 		}, false},
-		{"another item", func(tx *Tx, _ []Entry, _ int64) error {
-			return tx.ReplaceBase(ctx, "PLA", []BaseItem{{ItemID: "i1", VideoID: "a"}})
+		{"another item", func(tx *store.Tx, _ []store.Entry, _ int64) error {
+			return tx.ReplaceBase(ctx, "PLA", []store.BaseItem{{ItemID: "i1", VideoID: "a"}})
 		}, true},
-		{"the same order", func(tx *Tx, order []Entry, revision int64) error {
+		{"the same order", func(tx *store.Tx, order []store.Entry, revision int64) error {
 			_, err := tx.ReplaceOrder(ctx, "PLA", revision, order)
 			return err
 		}, false},
-		{"another order", func(tx *Tx, order []Entry, revision int64) error {
-			_, err := tx.ReplaceOrder(ctx, "PLA", revision, []Entry{order[1], order[0]})
+		{"another order", func(tx *store.Tx, order []store.Entry, revision int64) error {
+			_, err := tx.ReplaceOrder(ctx, "PLA", revision, []store.Entry{order[1], order[0]})
 			return err
 		}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			st := withPlaylist(t)
-			if err := st.InTx(ctx, func(tx *Tx) error { return tx.ReplaceBase(ctx, "PLA", base) }); err != nil {
+			if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.ReplaceBase(ctx, "PLA", base) }); err != nil {
 				t.Fatalf("replace the base: %v", err)
 			}
-			if err := replaceEntries(t, st, "PLA", Entry{VideoID: "a", ItemID: "i1"}, Entry{VideoID: "b", ItemID: "i2"}); err != nil {
+			if err := replaceEntries(t, st, "PLA", store.Entry{VideoID: "a", ItemID: "i1"}, store.Entry{VideoID: "b", ItemID: "i2"}); err != nil {
 				t.Fatalf("replace the order: %v", err)
 			}
 			refused := refuseWrite(t, st, "PLA")
 			order, revision := entries(t, st, "PLA"), state(t, st, "PLA").Revision
-			if err := st.InTx(ctx, func(tx *Tx) error { return c.change(tx, order, revision) }); err != nil {
+			if err := st.InTx(ctx, func(tx *store.Tx) error { return c.change(tx, order, revision) }); err != nil {
 				t.Fatalf("change: %v", err)
 			}
 			held := state(t, st, "PLA").RefusedWriteID
@@ -255,10 +244,12 @@ func TestAChangeToTheBaseOrTheOrderReleasesTheRefusedWrite(t *testing.T) {
 func TestDeletingAPlaylistDeletesItsEntriesAndBase(t *testing.T) {
 	st := withPlaylist(t)
 	ctx := context.Background()
-	if err := replaceEntries(t, st, "PLA", Entry{VideoID: "a", ItemID: "i1"}); err != nil {
+	if err := replaceEntries(t, st, "PLA", store.Entry{VideoID: "a", ItemID: "i1"}); err != nil {
 		t.Fatalf("replace: %v", err)
 	}
-	if err := st.InTx(ctx, func(tx *Tx) error { return tx.ReplaceBase(ctx, "PLA", []BaseItem{{ItemID: "i1", VideoID: "a"}}) }); err != nil {
+	if err := st.InTx(ctx, func(tx *store.Tx) error {
+		return tx.ReplaceBase(ctx, "PLA", []store.BaseItem{{ItemID: "i1", VideoID: "a"}})
+	}); err != nil {
 		t.Fatalf("replace the base: %v", err)
 	}
 	if err := st.Queries.DeletePlaylist(ctx, "PLA"); err != nil {
@@ -273,7 +264,7 @@ func TestARevisionCountsOnlyFromTheRevisionHeld(t *testing.T) {
 	st := withPlaylist(t)
 	ctx := context.Background()
 	held, err := st.Queries.GetPlaylistState(ctx, "PLA")
-	if err != nil || held.Revision != 1 || held.Sort != SortManual || held.UnansweredWriteID.Valid || held.RefusedWriteID.Valid {
+	if err != nil || held.Revision != 1 || held.Sort != store.SortManual || held.UnansweredWriteID.Valid || held.RefusedWriteID.Valid {
 		t.Fatalf("a new playlist's state = %+v, %v, want revision 1, sorted manually, with no write unanswered or refused", held, err)
 	}
 	bump := generated.BumpRevisionParams{PlaylistID: "PLA", Revision: 1}
@@ -285,36 +276,16 @@ func TestARevisionCountsOnlyFromTheRevisionHeld(t *testing.T) {
 	}
 }
 
-// A store written by an older release is brought to this one when it opens. Its
-// playlists, stored before the server kept its own order, take each playlist's
-// items as both its entries and its base. Its tracks take what this parser
-// makes of the text each was read from, whatever an older parser made of it.
-func TestOpeningAnOlderStoreBringsItsPlaylistsAndTracksToThisRelease(t *testing.T) {
+// Each stored track takes what this release's parser makes of the text it was
+// read from, whatever an older parser made of it, and each tracklist written
+// title first is read the right way round.
+func TestRederiveBringsEveryStoredTrackToThisParser(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "api.db")
-	db, err := sql.Open("sqlite", URI(path, "_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	fsys, err := fs.Sub(migrations, "migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	provider, err := goose.NewProvider(goose.DialectSQLite3, db, fsys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := provider.UpTo(ctx, 4); err != nil {
-		t.Fatalf("migrate to version 4: %v", err)
-	}
+	st := open(t)
 	for _, statement := range []string{
-		`INSERT INTO playlist_privacies (privacy, label, description) VALUES ('private', 'Private', '')`,
-		`INSERT INTO playlists (playlist_id, title, description, privacy) VALUES ('PLA', 'A', '', 'private')`,
 		`INSERT INTO videos (video_id, title, channel_title, is_unavailable) VALUES
-			('a', 'A', 'C', 0), ('b', 'B', 'C', 0), ('w', 'W', 'C', 0), ('t', 'T', 'C', 0), ('m', 'M', 'C', 0),
-			('u', 'U', 'C', 0)`,
-		`INSERT INTO playlist_items (item_id, playlist_id, position, video_id) VALUES ('i2', 'PLA', 1, 'a'), ('i1', 'PLA', 0, 'b')`,
-		`INSERT INTO track_sources (source, label, description) VALUES ('comment', 'Comment', ''), ('chapter', 'Chapter', '')`,
+			('a', 'A', 'C', FALSE), ('w', 'W', 'C', FALSE), ('t', 'T', 'C', FALSE), ('m', 'M', 'C', FALSE),
+			('u', 'U', 'C', FALSE)`,
 		// w credits five artists, and t names four of them as titles: t is
 		// written title first, but for its fifth line, which names an artist
 		// w credits as its artist. Only t credits Ada, and only once it is read
@@ -350,28 +321,14 @@ func TestOpeningAnOlderStoreBringsItsPlaylistsAndTracksToThisRelease(t *testing.
 			('a', 5, '• 1. Caribou', 'Odessa', '40:00 • 1. Caribou - Odessa', 'comment'),
 			('a', 6, '️ Baby Run', 'Jimi Jules', '50:00 ▶️ Baby Run - Jimi Jules', 'comment')`,
 	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
+		if _, err := st.Pool().Exec(ctx, statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)
 		}
 	}
-	_ = db.Close()
+	if err := st.Rederive(ctx); err != nil {
+		t.Fatalf("Rederive: %v", err)
+	}
 
-	st, err := Open(ctx, path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer func() { _ = st.Close() }()
-	held := entries(t, st, "PLA")
-	if len(held) != 2 || held[0].ItemID != "i1" || held[0].VideoID != "b" || held[1].ItemID != "i2" || held[1].VideoID != "a" {
-		t.Fatalf("entries = %+v, want i1 holding b, then i2 holding a", held)
-	}
-	base, err := Base(ctx, st.Queries, "PLA")
-	if want := []BaseItem{{ItemID: "i1", VideoID: "b"}, {ItemID: "i2", VideoID: "a"}}; err != nil || !slices.Equal(base, want) {
-		t.Fatalf("base = %v, %v, want %v", base, err, want)
-	}
-	if held := state(t, st, "PLA"); held.Revision != 1 || held.Sort != SortManual || held.UnansweredWriteID.Valid || held.RefusedWriteID.Valid {
-		t.Fatalf("state = %+v, want revision 1, sorted manually, with no write unanswered or refused", held)
-	}
 	tracks, err := st.Queries.ListTracks(ctx, "a")
 	if err != nil || len(tracks) != 6 {
 		t.Fatalf("tracks of a = %+v, %v, want the six stored", tracks, err)
@@ -411,7 +368,7 @@ func TestOpeningAnOlderStoreBringsItsPlaylistsAndTracksToThisRelease(t *testing.
 }
 
 func TestAPlaylistWithAnUnknownPrivacyIsRefused(t *testing.T) {
-	st, _ := open(t)
+	st := open(t)
 	err := st.Queries.UpsertPlaylist(context.Background(), generated.UpsertPlaylistParams{PlaylistID: "PLA", Title: "A", Privacy: "someFuturePrivacy"})
 	if err == nil {
 		t.Fatal("stored a playlist with a privacy the vocabulary does not hold")
@@ -420,7 +377,7 @@ func TestAPlaylistWithAnUnknownPrivacyIsRefused(t *testing.T) {
 
 func TestAReadOfAnUnavailableVideoKeepsItsStoredTitle(t *testing.T) {
 	ctx := context.Background()
-	st, _ := open(t)
+	st := open(t)
 	if err := st.Queries.SeedVideo(ctx, generated.SeedVideoParams{
 		VideoID: "v1", Title: "A Mix", ChannelTitle: "A Channel", Description: sql.NullString{String: "tracklist", Valid: true},
 	}); err != nil {
@@ -446,7 +403,7 @@ func TestAReadOfAnUnavailableVideoKeepsItsStoredTitle(t *testing.T) {
 
 func TestAnUnavailableVideoTheStoreHasNeverSeenTakesTheReadTitle(t *testing.T) {
 	ctx := context.Background()
-	st, _ := open(t)
+	st := open(t)
 	if err := st.Queries.UpsertUnavailableVideo(ctx, generated.UpsertUnavailableVideoParams{VideoID: "v1", Title: "Deleted video"}); err != nil {
 		t.Fatalf("upsert unavailable: %v", err)
 	}
@@ -458,18 +415,22 @@ func TestAnUnavailableVideoTheStoreHasNeverSeenTakesTheReadTitle(t *testing.T) {
 
 func TestQuotaRefusalsCountOnlyTheirDate(t *testing.T) {
 	ctx := context.Background()
-	st, _ := open(t)
+	st := open(t)
 	runs := []struct {
 		date    string
 		outcome string
 	}{
-		{"2026-09-16", OutcomeQuotaSpent},
-		{"2026-09-17", OutcomeOK},
-		{"2026-09-17", OutcomePartial},
+		{"2026-09-16", store.OutcomeQuotaSpent},
+		{"2026-09-17", store.OutcomeOK},
+		{"2026-09-17", store.OutcomePartial},
 	}
 	for _, run := range runs {
-		_, err := st.Queries.InsertSyncRun(ctx, generated.InsertSyncRunParams{
-			StartedTs: run.date + "T08:00:00Z", FinishedTs: run.date + "T08:01:00Z", QuotaDate: run.date, Outcome: run.outcome,
+		day, err := time.Parse(time.DateOnly, run.date)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = st.Queries.InsertSyncRun(ctx, generated.InsertSyncRunParams{
+			StartedTs: day.Add(8 * time.Hour), FinishedTs: day.Add(8*time.Hour + time.Minute), QuotaDate: run.date, Outcome: run.outcome,
 		})
 		if err != nil {
 			t.Fatalf("insert run: %v", err)
@@ -484,9 +445,9 @@ func TestQuotaRefusalsCountOnlyTheirDate(t *testing.T) {
 }
 
 func TestARunWithAnUnknownOutcomeIsRefused(t *testing.T) {
-	st, _ := open(t)
+	st := open(t)
 	_, err := st.Queries.InsertSyncRun(context.Background(), generated.InsertSyncRunParams{
-		StartedTs: "2026-09-17T08:00:00Z", FinishedTs: "2026-09-17T08:01:00Z", QuotaDate: "2026-09-17", Outcome: "unseeded",
+		StartedTs: sent, FinishedTs: sent.Add(time.Minute), QuotaDate: "2026-09-17", Outcome: "unseeded",
 	})
 	if err == nil {
 		t.Fatal("stored a run with an outcome the vocabulary does not hold")

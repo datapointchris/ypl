@@ -510,7 +510,7 @@ func TestARenameWhoseReadFailsIsA502ThatWritesNothing(t *testing.T) {
 // caller told only that the write failed would make a second playlist.
 func TestAWriteTheStoreCannotRecordSaysWhatYouTubeDid(t *testing.T) {
 	f := newFixture(t)
-	f.youtube.beforeWrite = func() { _ = f.st.Close() }
+	f.youtube.beforeWrite = func() { f.st.Close() }
 
 	rec := f.do(http.MethodPost, "/api/v1/playlists", `{"title": "Late Night"}`)
 	refused(t, rec, http.StatusInternalServerError, wire.CodeYouTubeWriteUnrecorded)
@@ -619,8 +619,8 @@ func TestEveryServerSideFailureIsLoggedWithItsCode(t *testing.T) {
 		setUp func(*fixture)
 		send  func(*fixture) *httptest.ResponseRecorder
 	}{
-		{wire.CodeInternal, func(f *fixture) { _ = f.st.Close() }, func(f *fixture) *httptest.ResponseRecorder { return f.get("/api/v1/playlists") }},
-		{wire.CodeYouTubeWriteUnrecorded, func(f *fixture) { f.youtube.beforeWrite = func() { _ = f.st.Close() } }, createLateNight},
+		{wire.CodeInternal, func(f *fixture) { f.st.Close() }, func(f *fixture) *httptest.ResponseRecorder { return f.get("/api/v1/playlists") }},
+		{wire.CodeYouTubeWriteUnrecorded, func(f *fixture) { f.youtube.beforeWrite = func() { f.st.Close() } }, createLateNight},
 		{wire.CodeYouTubeWriteFailed, func(f *fixture) { f.youtube.err = errors.New("connection reset") }, createLateNight},
 		{wire.CodeYouTubeReadFailed, func(f *fixture) { f.youtube.readErr = errors.New("connection reset") }, renameAlpha},
 		{wire.CodeYouTubeQuotaSpent, func(f *fixture) { f.youtube.err = spent }, createLateNight},

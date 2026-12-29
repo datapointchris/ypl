@@ -384,10 +384,10 @@ func TestSuggestionsFromAPlaylistTheStoreDoesNotHoldAreRefused(t *testing.T) {
 }
 
 func TestAnAggregateOfAnotherTypeIsRefused(t *testing.T) {
-	if _, err := textOrNull(int64(5)); err == nil {
-		t.Fatal("textOrNull accepted an integer")
+	if _, err := timestampOrNull(int64(5)); err == nil {
+		t.Fatal("timestampOrNull accepted an integer")
 	}
-	if got, err := textOrNull(nil); got != nil || err != nil {
-		t.Fatalf("textOrNull(nil) = %v, %v", got, err)
+	if got, err := timestampOrNull(nil); got != nil || err != nil {
+		t.Fatalf("timestampOrNull(nil) = %v, %v", got, err)
 	}
 }
