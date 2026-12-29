@@ -20,9 +20,6 @@ import (
 	"github.com/datapointchris/ypl/cli/internal/youtube"
 )
 
-// version is set at build time with -ldflags.
-var version = "dev"
-
 // apiOverride is bound to --api, the one value that outranks the config file.
 // Binding it as the tree is built resets it, so a test never inherits the
 // previous tree's value.
@@ -93,7 +90,7 @@ func newRootCommand(a *app) *cobra.Command {
 			"  ypl plays list                     what you have listened to\n" +
 			"  ypl rate                           rate what the watch history says is playing\n" +
 			"  ypl server status                  what the server holds, and its last sync",
-		Version:       version,
+		Version:       buildVersion(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		// Without this cobra's own root validator answers an unknown command

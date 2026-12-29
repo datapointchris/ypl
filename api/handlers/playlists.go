@@ -57,7 +57,7 @@ func (h *Handlers) listPlaylists(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := h.store.Queries.ListPlaylistSummaries(r.Context())
+	rows, err := h.store.Reads.ListPlaylistSummaries(r.Context())
 	if err != nil {
 		h.writeInternalError(w, r, err)
 		return

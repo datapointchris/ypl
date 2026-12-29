@@ -17,7 +17,7 @@ type doorPauses struct {
 }
 
 func (p doorPauses) LatestPause(ctx context.Context) (ytdlp.Pause, bool, error) {
-	row, err := p.st.Queries.LatestYtdlpPause(ctx)
+	row, err := p.st.Reads.LatestYtdlpPause(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ytdlp.Pause{}, false, nil
 	}

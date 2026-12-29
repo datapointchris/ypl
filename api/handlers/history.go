@@ -183,7 +183,7 @@ func (h *Handlers) readHistory(ctx context.Context) ([]ytdlp.HistoryEntry, error
 	if h.history.last != nil && h.now().Sub(h.history.at) < historyReuse {
 		return h.history.last, nil
 	}
-	session, err := h.store.Queries.GetYouTubeSession(ctx)
+	session, err := h.store.Reads.GetYouTubeSession(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNoSession
 	}

@@ -406,7 +406,7 @@ func (h *Handlers) livePlaylistID(w http.ResponseWriter, r *http.Request) (strin
 	ref := r.PathValue("id")
 	ctx, cancel := recordContext(r)
 	defer cancel()
-	id, err := resolvePlaylist(ctx, h.store.Queries, "playlist", ref, exactly)
+	id, err := resolvePlaylist(ctx, h.store.Reads, "playlist", ref, exactly)
 	var unknown referenceError
 	switch {
 	case err == nil:

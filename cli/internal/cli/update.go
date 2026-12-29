@@ -23,7 +23,7 @@ func updateConfig() goselfupdate.Config {
 		Owner:     "datapointchris",
 		Repo:      "ypl",
 		Binary:    "ypl",
-		Version:   version,
+		Version:   buildVersion(),
 		TagPrefix: "cli/",
 	}
 }

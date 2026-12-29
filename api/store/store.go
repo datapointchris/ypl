@@ -171,6 +171,10 @@ type Store struct {
 	// Queries runs against the connection pool, one statement at a time. Writes
 	// that have to land together go through InTx.
 	Queries *generated.Queries
+
+	// Reads runs a plain read. It shares Queries' pool, because Postgres runs a
+	// read beside a write transaction rather than behind it.
+	Reads *generated.Queries
 }
 
 // Tx is one transaction's queries, with the writes that are only correct
@@ -196,7 +200,8 @@ func Open(ctx context.Context, login Login, application string) (*Store, error) 
 	if err != nil {
 		return nil, fmt.Errorf("prepare connections to %s: %w", login, err)
 	}
-	st := &Store{pool: pool, Queries: generated.New(pool)}
+	queries := generated.New(pool)
+	st := &Store{pool: pool, Queries: queries, Reads: queries}
 	for _, step := range []func(context.Context) error{
 		func(ctx context.Context) error { return waitForServer(ctx, login, pool.Ping) },
 		func(ctx context.Context) error { return checkMigrated(ctx, pool) },
