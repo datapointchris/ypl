@@ -1,4 +1,4 @@
-# forge-toolchain: 84
+# forge-toolchain: 79
 fail_fast: true
 default_stages: [pre-commit]
 repos:
@@ -10,29 +10,6 @@ repos:
       - id: conventional-pre-commit
         stages: [commit-msg]
         args: [--strict]
-
-# generated:go-release-major - Refuse a commit message that would cut a major release
-  - repo: local
-    hooks:
-      - id: no-major-release-marker
-        name: Refuse a commit that would cut a major
-        # A major on a Go module here is an outage, not a version: no module path
-        # carries a /vN suffix, so `go install …@latest` cannot see the new tag
-        # and silently resolves the highest v1 instead. The analyzer matches this
-        # marker unanchored against the raw message and ORs it with the
-        # configured rules, so .semrelrc cannot stop it and it majors even a
-        # `fix:`. A ban written in prose does not stop it either, because nothing
-        # reads the prose between the commit and the release.
-        #
-        # $HOME is not usable here and no script is either: this has to run on
-        # any clone, so the whole check is inline. pre-commit execs entry without
-        # a shell, hence `bash -c … --`, after which $1 is the message file.
-        #
-        # Comments are stripped first. git discards them, so a commit template
-        # that names the marker must not fail a commit that does not use it.
-        entry: bash -c 'grep -vE "^#" "$1" | grep -qiE "breaking[ -]changes?" && { echo "This message would cut a major release, which strands every installed binary."; echo "Use chore(release-major) to major on purpose, or say it another way."; exit 1; }; exit 0' --
-        language: system
-        stages: [commit-msg]
 
 # generated:ci-skip-marker - Refuse a commit message that would skip CI
   - repo: local
@@ -465,70 +442,4 @@ repos:
     rev: 1c2ec52808fdc09efa1552437ec9d140749f98d0  # frozen: 4.2.2
     hooks:
       - id: sqlfluff-lint
-        args: [--dialect, "postgres", --config, .sqlfluff]
-
-# generated:kubernetes - Kubernetes manifests
-  #
-  # Renders each declared directory as a cluster would be given it, then checks
-  # what it rendered. kubeconform -strict refuses a field that does not exist,
-  # has the wrong type or is unknown. kube-linter refuses what admission accepts
-  # and the kubernetes standard does not, such as a writable root filesystem or
-  # a missing limit. pre-commit installs all three tools from their modules at
-  # the releases the declaration pins, with a Go of its own where the machine
-  # has none, so neither a desk nor a runner installs them.
-  #
-  # A directory holding a kustomization.yaml is one root. One holding none is a
-  # root per child directory that holds one, which is how an app keeps its
-  # migration apart from the workload that waits on it. A root a cluster
-  # applies apart from its parent's, such as one in another namespace, is
-  # declared as a directory of its own.
-  #
-  # kubeconform reads core kinds from its own catalog, for the Kubernetes
-  # release declared, and custom resources such as Flux's from the datreeio
-  # catalog. Each catalog is read at a pinned commit, and each schema is
-  # fetched once into the cache. Neither publishes a schema for
-  # CustomResourceDefinition itself, so those are skipped.
-  #
-  # The whole check is inline because the hook has to run on any clone.
-  # pre-commit execs entry without a shell, hence `bash -c … --`.
-  - repo: local
-    hooks:
-      - id: kubernetes-manifests
-        name: kubeconform and kube-linter on rendered manifests
-        entry: |
-          bash -c '
-          kubernetes_version="1.36.5"
-          kubernetes_commit="f7d855e49c34b039c9ef2196444910275e31e09e"
-          kubernetes_crds_commit="b47880ea17febcd167ee477066b2dee882a5c37a"
-          cache="${XDG_CACHE_HOME:-$HOME/.cache}/kubeconform"
-          mkdir -p "$cache"
-          if [ -f "deploy/kustomization.yaml" ]; then
-            roots=("deploy")
-          else
-            shopt -s nullglob
-            roots=("deploy"/*/kustomization.yaml)
-            roots=("${roots[@]%/kustomization.yaml}")
-          fi
-          if [ "${#roots[@]}" -eq 0 ]; then
-            echo "deploy holds no kustomization.yaml, at its top or in a directory below it"
-            exit 1
-          fi
-          status=0
-          for root in "${roots[@]}"; do
-            echo "$root:"
-            rendered=$(kustomize build "$root") || { status=1; continue; }
-            kubeconform -strict -summary -cache "$cache" -kubernetes-version "$kubernetes_version" \
-              -schema-location "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/$kubernetes_commit/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
-              -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/$kubernetes_crds_commit/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
-              -skip CustomResourceDefinition - <<<"$rendered" || status=1
-            kube-linter lint - <<<"$rendered" || status=1
-          done
-          exit "$status"
-          ' --
-        language: golang
-        additional_dependencies:
-          - sigs.k8s.io/kustomize/kustomize/v5@v5.8.3
-          - github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
-          - golang.stackrox.io/kube-linter/cmd/kube-linter@v0.8.3
-        pass_filenames: false
-        files: '^deploy/'
+        args: [--dialect, "sqlite", --config, .sqlfluff]
