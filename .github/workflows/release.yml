@@ -67,10 +67,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      # `:sha-<short>` is also the version the server reports, so it is
-      # resolved once and handed both to the tags and to the build. A run that no
-      # push started rebuilds a commit whose tag names an earlier image, so it
-      # adds -r and its run number.
+      # `:sha-<short>` is also the version the build reports where no release
+      # deployed it, so it is resolved once and handed both to the tags and to
+      # the build. A run that no push started rebuilds a commit whose tag names
+      # an earlier image, so it adds -r and its run number.
       - name: Resolve the version
         id: version
         run: |
@@ -408,11 +408,14 @@ jobs:
           echo "Manifests tagged \`$MANIFESTS:$VERSION\`" >>"$GITHUB_STEP_SUMMARY"
 
   # The server refuses a body field it does not know, so the CLI publishes only
-  # once the live server reports the image this run built. The cluster takes
-  # the version at Flux's next read of the registry, and rolls the server once
-  # the migrate Job has finished. A run that built no image has no deploy to
-  # wait for, so this job is skipped and the CLI publishes at once. A run with
-  # no CLI version to publish has nothing to hold, so it is skipped too.
+  # once the live server reports the app version this run published. The
+  # manifests label each pod with that version, and the server answers the
+  # label as its release tag. So the report means the cluster runs these
+  # manifests, with the image they pin. The cluster takes the version at Flux's
+  # next read of the registry, and rolls the server once the migrate Job has
+  # finished. A run that built no image has no new server to wait for, so this
+  # job is skipped and the CLI publishes at once. A run with no CLI version to
+  # publish has nothing to hold, so it is skipped too.
   #
   # It reads with a service client whose one scope reads the version, and runs
   # no third-party code beside that client's secret. The repository variables
@@ -420,8 +423,8 @@ jobs:
   # naming both versions, and the CLI publishes nothing. svu computes from the
   # last tag, so a later run releases the same commits.
   server-version:
-    name: Wait for the server to report this run's image
-    needs: [changes, image, manifests, version]
+    name: Wait for the server to report this run's app version
+    needs: [image, app-version, manifests, version]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.manifests.result == 'success' && needs.version.result == 'success' && needs.version.outputs.tag != '' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 25
@@ -430,9 +433,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Read the server's version until it names this run's image
+      - name: Read the server's version until it names this run's app version
         env:
-          WANT: ${{ needs.changes.outputs.tag }}
+          WANT: v${{ needs.app-version.outputs.version }}
           API: ${{ vars.YPL_API_URL }}
           ISSUER: ${{ vars.YPL_OIDC_ISSUER }}
           CLIENT_SECRET: ${{ secrets.YPL_CLI_RELEASE_CLIENT_SECRET }}

@@ -13,8 +13,8 @@ WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-# The release names the image's sha- tag, which GET /api/v1/version answers.
-# A build that names none reports dev.
+# The release names the image's sha- tag. GET /api/v1/version answers that tag
+# where no release's manifests run the image. A build that names none reports dev.
 ARG YPL_API_VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${YPL_API_VERSION}" -o ypl-api . && \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o reset-enrichment ./cmd/reset-enrichment

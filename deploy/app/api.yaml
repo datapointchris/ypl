@@ -112,6 +112,14 @@ spec:
             # NODE_NAME has to come first in this list for $(NODE_NAME) to expand.
             - name: OTEL_RESOURCE_ATTRIBUTES
               value: deployment.environment.name=production,k8s.node.name=$(NODE_NAME)
+            # The release labels each pod with the app's version, and the server
+            # answers it at GET /api/v1/version as v<version>. The committed
+            # base carries no such label, so its pod reads an empty value and
+            # the server answers its image's own tag.
+            - name: YPL_RELEASE_VERSION
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['app.kubernetes.io/version']
           # The server binds its port once its configuration reads, and answers
           # /health from then on, while it opens the store. /ready answers 503
           # until the store is open and the identity provider's keys are read the

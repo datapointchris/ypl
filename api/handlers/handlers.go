@@ -62,7 +62,7 @@ type Handlers struct {
 	videos *videoReads
 	// dataAPI is what the Data API routes call YouTube through.
 	dataAPI *dataAPICalls
-	// version is the release this server was built from.
+	// version is what GET /api/v1/version answers.
 	version string
 }
 
@@ -81,9 +81,9 @@ type EditNotifier interface {
 }
 
 // New is Handlers over st, reading and writing playlists on YouTube through
-// youtube, telling sync of each edit, and answering version as the release it
-// was built from. Every answer with a 5xx is made by refuseAndLog, which logs
-// its cause to log.
+// youtube, telling sync of each edit, and answering version as the version it
+// reports. Every answer with a 5xx is made by refuseAndLog, which logs its
+// cause to log.
 func New(st *store.Store, youtube PlaylistWriter, sync Sync, version string, log *slog.Logger) *Handlers {
 	return &Handlers{
 		store:    st,

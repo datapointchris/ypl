@@ -69,9 +69,21 @@ import (
 	"github.com/datapointchris/ypl/api/ytdlp"
 )
 
-// version is the release this server was built from, its image's sha- tag, set
-// at build time with -ldflags. A build that names none reports dev.
+// version names this build: its image's sha- tag, set at build time with
+// -ldflags. A build that names none reports dev.
 var version = "dev"
+
+// reportedVersion is the version this server answers and stamps on its spans.
+// A release's manifests label each pod with the app's version, and the
+// Deployment hands that label in as YPL_RELEASE_VERSION. So the server answers
+// the release tag, v and that version, whichever build the release pinned.
+// With no release behind it, the server answers its build's own version.
+func reportedVersion(build, release string) string {
+	if release == "" {
+		return build
+	}
+	return "v" + release
+}
 
 // shutdownGrace bounds how long in-flight requests get to finish after the
 // first SIGINT or SIGTERM. No playlist write, watch-history read or Data API
@@ -184,7 +196,8 @@ func start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	stopTracing, err := tracing.Start(ctx, version)
+	reported := reportedVersion(version, os.Getenv("YPL_RELEASE_VERSION"))
+	stopTracing, err := tracing.Start(ctx, reported)
 	if err != nil {
 		return err
 	}
@@ -257,7 +270,7 @@ func start(ctx context.Context) error {
 		tally := enrich.NewTally()
 		edits := reconcile.NewEdits()
 		worker := reconcile.NewWorker(reconcile.NewRunner(st, syncChannel, tally, edits, interval), interval, slog.Default())
-		api := handlers.New(st, apiChannel, handlers.Sync{Edits: edits, Interval: interval}, version, slog.Default())
+		api := handlers.New(st, apiChannel, handlers.Sync{Edits: edits, Interval: interval}, reported, slog.Default())
 		api.CallDataAPIWith(dataAPIChannel)
 		drain := api.Drain
 		if door != nil {

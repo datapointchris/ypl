@@ -58,7 +58,8 @@ development build.
 
 The server refuses a request holding a field it does not take. Its error then ends with a line
 naming the CLI's version and the server's, each as that side reports it, such as
-`versions: ypl v0.13.0, server sha-1a2b3c4`.
+`versions: ypl v0.13.0, server v3.1.0`. The server reports the release tag of the manifests that run
+it. A server that no release deployed reports its image's `sha-<short>` tag.
 
 ## Starting from scratch
 
