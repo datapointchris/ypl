@@ -51,7 +51,7 @@ func LoginFromEnv() (Login, error) {
 		login.Port = defaultPort
 	}
 	if len(missing) > 0 {
-		return Login{}, fmt.Errorf("%s unset: set each to the database the server stores in and the role it logs in as", strings.Join(missing, ", "))
+		return Login{}, fmt.Errorf("%s unset: set each to the database and the role to log in as, its owner for ypl-api migrate and its app role for the server", strings.Join(missing, ", "))
 	}
 	return login, nil
 }
@@ -104,9 +104,15 @@ const serverWait = 60 * time.Second
 // serverRetry is the wait between two attempts to reach the server.
 const serverRetry = 2 * time.Second
 
-// waitForServer runs ping until it succeeds, for up to serverWait. A failure
-// the server answered, such as a wrong password or an absent database, fails at
-// once, and only a server that could not be reached is waited on.
+// passingAnswers are the SQLSTATEs a server gives while it cannot serve yet:
+// starting up, recovering or shutting down (57P01 to 57P03), or out of
+// connections (53300). Each passes with time, so each is waited on.
+var passingAnswers = map[string]bool{"57P01": true, "57P02": true, "57P03": true, "53300": true}
+
+// waitForServer runs ping until it succeeds, for up to serverWait. A server
+// that cannot be reached, or that answers one of passingAnswers, is waited on.
+// Any other answer, such as a wrong password or an absent database, fails at
+// once, because waiting cannot change it.
 func waitForServer(ctx context.Context, login Login, ping func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, serverWait)
 	defer cancel()
@@ -116,7 +122,7 @@ func waitForServer(ctx context.Context, login Login, ping func(context.Context) 
 		switch {
 		case err == nil:
 			return nil
-		case errors.As(err, &answered):
+		case errors.As(err, &answered) && !passingAnswers[answered.Code]:
 			return fmt.Errorf("connect to %s: %w", login, err)
 		}
 		select {

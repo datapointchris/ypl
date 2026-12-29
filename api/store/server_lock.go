@@ -20,8 +20,18 @@ const (
 )
 
 // lockCheck is how often a server checks that the connection holding its lock
-// still answers.
+// still answers, and how long one check may wait for the answer.
 const lockCheck = 10 * time.Second
+
+// lockKeepalives make the Postgres server probe the lock's connection after 10
+// idle seconds, every 5 seconds, and drop it after 3 unanswered probes. A
+// holder whose node vanished with no FIN then frees the lock within about 25
+// seconds, rather than at the kernel's two-hour default.
+var lockKeepalives = map[string]string{
+	"tcp_keepalives_idle":     "10",
+	"tcp_keepalives_interval": "5",
+	"tcp_keepalives_count":    "3",
+}
 
 // ServerLock is the store held by one server, for as long as the connection
 // that took it lives.
@@ -33,11 +43,11 @@ type ServerLock struct {
 }
 
 // TakeServerLock waits until no other server holds the store login reaches,
-// then holds it on a connection of its own until Release, or until this
-// process exits, however it exits. holder is the connection's application
-// name, which a waiting server reads to name who it waits on. waiting hears
-// that name once, when the first try finds the lock held. The error wraps
-// ctx's once ctx ends first.
+// then holds it on a connection of its own until Release, until this process
+// exits, or until the connection stops answering, which Lost reports. holder
+// is the connection's application name, which a waiting server reads to name
+// who it waits on. waiting hears that name once, when the first try finds the
+// lock held. The error wraps ctx's once ctx ends first.
 //
 // Only the server takes this lock, so two servers never sync one store and
 // push the same planned writes to YouTube twice. The commands under `api/cmd/`
@@ -46,6 +56,9 @@ func TakeServerLock(ctx context.Context, login Login, holder string, waiting fun
 	config, err := login.connConfig(holder)
 	if err != nil {
 		return nil, err
+	}
+	for name, value := range lockKeepalives {
+		config.RuntimeParams[name] = value
 	}
 	var conn *pgx.Conn
 	err = waitForServer(ctx, login, func(ctx context.Context) error {
@@ -91,7 +104,7 @@ func takeOrWait(ctx context.Context, q *generated.Queries, waiting func(heldBy s
 }
 
 // watch checks the lock's connection every lockCheck, and reports on Lost the
-// first time it does not answer.
+// first time it does not answer within lockCheck.
 func (l *ServerLock) watch(ctx context.Context) {
 	defer close(l.done)
 	ticker := time.NewTicker(lockCheck)
@@ -102,8 +115,11 @@ func (l *ServerLock) watch(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
-		if err := l.conn.Ping(ctx); err != nil && ctx.Err() == nil {
-			l.lost <- fmt.Errorf("the connection holding the server lock ended, so another server may take the store: %w", err)
+		check, cancel := context.WithTimeout(ctx, lockCheck)
+		err := l.conn.Ping(check)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			l.lost <- fmt.Errorf("the connection holding the server lock did not answer within %v, so another server may take the store: %w", lockCheck, err)
 			return
 		}
 	}
