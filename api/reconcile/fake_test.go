@@ -452,7 +452,7 @@ func mustRun(t *testing.T, ctx context.Context, r *Runner, outcome string) Repor
 // and the item id of each entry, empty for one not yet pushed.
 func stored(t *testing.T, st *store.Store, playlist youtube.PlaylistID) (string, []string) {
 	t.Helper()
-	entries, err := store.Entries(context.Background(), st.Queries, string(playlist))
+	entries, err := store.Entries(context.Background(), st.Reads, string(playlist))
 	if err != nil {
 		t.Fatalf("read entries: %v", err)
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/datapointchris/ypl/api/store"
 	"github.com/datapointchris/ypl/api/store/generated"
+	"github.com/datapointchris/ypl/api/store/instant"
 	"github.com/datapointchris/ypl/api/wire"
 )
 
@@ -260,7 +261,7 @@ func (h *Handlers) listRatings(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return paramRow(err, referenceError{name: "starting_after", value: after})
 			}
-			params.BeforeTs = sql.NullTime{Time: cursor.RatedTs, Valid: true}
+			params.BeforeTs = instant.Null{Time: cursor.RatedTs.Time, Valid: true}
 			params.BeforeID = sql.NullString{String: cursor.RatingID, Valid: true}
 		}
 		rows, err := q.ListRatings(ctx, params)
@@ -345,7 +346,7 @@ func tagsByRating(rows []generated.ListRatingTagsRow) map[string][]string {
 func ratingFrom(row generated.ListRatingsRow, tags map[string][]string) rating {
 	return rating{
 		ID:                row.RatingID,
-		RatedTs:           store.Timestamp(row.RatedTs),
+		RatedTs:           store.Timestamp(row.RatedTs.Time),
 		Kind:              row.Kind,
 		Message:           nullableText(row.Message),
 		PositionSeconds:   nullableInt(row.PositionSeconds),

@@ -69,7 +69,7 @@ func TestARunKeepsTheDetailsOfARenameMadeAfterItsListing(t *testing.T) {
 	}
 
 	report := mustRun(t, ctx, r, store.OutcomeOK)
-	playlist, err := st.Queries.GetPlaylist(ctx, "PLA")
+	playlist, err := st.Reads.GetPlaylist(ctx, "PLA")
 	if err != nil || playlist.Title != "Renamed" || playlist.Description != "New" || report.Playlists != 1 {
 		t.Fatalf("PLA = %+v, %v with report %+v, want the API's rename kept and the playlist stored", playlist, err, report)
 	}
@@ -80,7 +80,7 @@ func TestARunKeepsTheDetailsOfARenameMadeAfterItsListing(t *testing.T) {
 	c.now = c.now.Add(youtube.ReadLag + time.Second)
 	f.playlists[0].Title = "Renamed on YouTube"
 	mustRun(t, ctx, r, store.OutcomeOK)
-	if playlist, err := st.Queries.GetPlaylist(ctx, "PLA"); err != nil || playlist.Title != "Renamed on YouTube" {
+	if playlist, err := st.Reads.GetPlaylist(ctx, "PLA"); err != nil || playlist.Title != "Renamed on YouTube" {
 		t.Fatalf("PLA = %+v, %v after the read lag, want the title YouTube holds", playlist, err)
 	}
 }
@@ -98,14 +98,14 @@ func TestARunKeepsAPlaylistTheAPICreatedBeforeYouTubeShowsIt(t *testing.T) {
 	apiWrote(t, st, youtube.MethodPlaylistsInsert, "PLnew", c.now, created("PLnew"))
 
 	report := mustRun(t, ctx, r, store.OutcomeOK)
-	if _, err := st.Queries.GetPlaylist(ctx, "PLnew"); err != nil || report.PlaylistsDeleted != 0 || f.byIDReads != 1 {
+	if _, err := st.Reads.GetPlaylist(ctx, "PLnew"); err != nil || report.PlaylistsDeleted != 0 || f.byIDReads != 1 {
 		t.Fatalf("PLnew lookup = %v with report %+v after %d reads by id, want it kept after one", err, report, f.byIDReads)
 	}
 
 	delete(f.unseen, "PLnew")
 	f.itemsErrors["PLnew"] = fmt.Errorf("list items of playlist PLnew: %w", youtube.ErrPlaylistNotFound)
 	report = mustRun(t, ctx, r, store.OutcomeOK)
-	if _, err := st.Queries.GetPlaylist(ctx, "PLnew"); err != nil || report.PlaylistsDeleted != 0 {
+	if _, err := st.Reads.GetPlaylist(ctx, "PLnew"); err != nil || report.PlaylistsDeleted != 0 {
 		t.Fatalf("PLnew lookup = %v with report %+v, want it kept while its items are unseen", err, report)
 	}
 }
@@ -126,7 +126,7 @@ func TestARunDoesNotRestoreAPlaylistTheAPIDeletedAfterItsListing(t *testing.T) {
 	}
 
 	report := mustRun(t, ctx, r, store.OutcomeOK)
-	if _, err := st.Queries.GetPlaylist(ctx, "PLA"); !errors.Is(err, sql.ErrNoRows) || report.Playlists != 1 {
+	if _, err := st.Reads.GetPlaylist(ctx, "PLA"); !errors.Is(err, sql.ErrNoRows) || report.Playlists != 1 {
 		t.Fatalf("PLA lookup = %v with report %+v, want it still deleted and PLB alone stored", err, report)
 	}
 }
@@ -140,13 +140,13 @@ func TestAPlaylistMissingOnlyFromTheListingIsKept(t *testing.T) {
 
 	f.unlisted["PLB"] = true
 	report := mustRun(t, ctx, r, store.OutcomeOK)
-	if _, err := st.Queries.GetPlaylist(ctx, "PLB"); err != nil || report.PlaylistsDeleted != 0 || f.byIDReads != 1 {
+	if _, err := st.Reads.GetPlaylist(ctx, "PLB"); err != nil || report.PlaylistsDeleted != 0 || f.byIDReads != 1 {
 		t.Fatalf("PLB lookup = %v with report %+v after %d reads by id, want it kept once its read by id finds it", err, report, f.byIDReads)
 	}
 
 	f.byIDErrors["PLB"] = errors.New("connection reset")
 	report = mustRun(t, ctx, r, store.OutcomePartial)
-	if _, err := st.Queries.GetPlaylist(ctx, "PLB"); err != nil || report.PlaylistsSkipped != 1 || report.Failures[0].Playlist != "PLB" {
+	if _, err := st.Reads.GetPlaylist(ctx, "PLB"); err != nil || report.PlaylistsSkipped != 1 || report.Failures[0].Playlist != "PLB" {
 		t.Fatalf("PLB lookup = %v with report %+v, want it kept and skipped when its read by id fails", err, report)
 	}
 
@@ -162,7 +162,7 @@ func TestAPlaylistGoneFromEveryReadIsDeleted(t *testing.T) {
 	f.deletePlaylist("PLB")
 
 	report := mustRun(t, ctx, r, store.OutcomeOK)
-	if _, err := st.Queries.GetPlaylist(ctx, "PLB"); !errors.Is(err, sql.ErrNoRows) || report.PlaylistsDeleted != 1 || f.byIDReads != 1 {
+	if _, err := st.Reads.GetPlaylist(ctx, "PLB"); !errors.Is(err, sql.ErrNoRows) || report.PlaylistsDeleted != 1 || f.byIDReads != 1 {
 		t.Fatalf("PLB lookup = %v with report %+v after %d reads by id, want it deleted after one", err, report, f.byIDReads)
 	}
 }
@@ -179,10 +179,10 @@ func TestAWriteOlderThanTheReadLagDoesNotHoldBackARun(t *testing.T) {
 	apiWrote(t, st, youtube.MethodPlaylistsInsert, "PLold", before, created("PLold"))
 
 	report := mustRun(t, ctx, r, store.OutcomeOK)
-	if playlist, err := st.Queries.GetPlaylist(ctx, "PLA"); err != nil || playlist.Title != "Playlist PLA" {
+	if playlist, err := st.Reads.GetPlaylist(ctx, "PLA"); err != nil || playlist.Title != "Playlist PLA" {
 		t.Fatalf("PLA = %+v, %v, want the title YouTube holds", playlist, err)
 	}
-	if _, err := st.Queries.GetPlaylist(ctx, "PLold"); !errors.Is(err, sql.ErrNoRows) || report.PlaylistsDeleted != 1 {
+	if _, err := st.Reads.GetPlaylist(ctx, "PLold"); !errors.Is(err, sql.ErrNoRows) || report.PlaylistsDeleted != 1 {
 		t.Fatalf("PLold lookup = %v with report %+v, want it deleted", err, report)
 	}
 }

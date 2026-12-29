@@ -151,8 +151,8 @@ func (h *Handlers) createPlay(w http.ResponseWriter, r *http.Request) {
 		wire.JSON(w, http.StatusCreated, playFrom(stored))
 		return
 	}
-	if stored.VideoID != body.VideoID || (body.PlayedTs != nil && !stored.PlayedTs.Equal(playedTs)) {
-		wire.Refuse(w, http.StatusConflict, wire.CodePlayConflict, "play %s is already stored for video %s at %s", stored.PlayID, stored.VideoID, store.Timestamp(stored.PlayedTs))
+	if stored.VideoID != body.VideoID || (body.PlayedTs != nil && !stored.PlayedTs.Equal(playedTs.Time)) {
+		wire.Refuse(w, http.StatusConflict, wire.CodePlayConflict, "play %s is already stored for video %s at %s", stored.PlayID, stored.VideoID, store.Timestamp(stored.PlayedTs.Time))
 		return
 	}
 	wire.JSON(w, http.StatusOK, playFrom(stored))
@@ -378,7 +378,7 @@ func playFrom(row generated.GetPlayRow) play {
 	return play{
 		ID:       row.PlayID,
 		Handle:   row.Handle,
-		PlayedTs: store.Timestamp(row.PlayedTs),
+		PlayedTs: store.Timestamp(row.PlayedTs.Time),
 		Video:    playedVideo{ID: row.VideoID, Title: row.Title, ChannelTitle: row.ChannelTitle},
 	}
 }

@@ -9,7 +9,8 @@ sql:
         out: "generated"
         sql_package: "pgx/v5"
         # The rest of the API holds database/sql's null types, which pgx scans
-        # and sends through sql.Scanner and driver.Valuer, and a time as UTC.
+        # and sends through sql.Scanner and driver.Valuer. A time is an
+        # instant, which stores whole seconds in UTC whatever its writer hands it.
         overrides:
           - db_type: "text"
             nullable: true
@@ -21,7 +22,7 @@ sql:
             nullable: true
             go_type: "database/sql.NullBool"
           - db_type: "timestamptz"
-            go_type: "time.Time"
+            go_type: "github.com/datapointchris/ypl/api/store/instant.Instant"
           - db_type: "timestamptz"
             nullable: true
-            go_type: "database/sql.NullTime"
+            go_type: "github.com/datapointchris/ypl/api/store/instant.Null"

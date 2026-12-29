@@ -20,6 +20,7 @@ import (
 
 	"github.com/datapointchris/ypl/api/store"
 	"github.com/datapointchris/ypl/api/store/generated"
+	"github.com/datapointchris/ypl/api/store/instant"
 	"github.com/datapointchris/ypl/api/store/storetest"
 	"github.com/datapointchris/ypl/api/wire"
 	"github.com/datapointchris/ypl/api/youtube"
@@ -186,12 +187,12 @@ func text(s string) sql.NullString {
 
 // at is the time written as an RFC 3339 timestamp, as a column that may be NULL
 // holds it.
-func at(written string) sql.NullTime {
+func at(written string) instant.Null {
 	t, err := time.Parse(time.RFC3339, written)
 	if err != nil {
 		panic(err)
 	}
-	return sql.NullTime{Time: t, Valid: true}
+	return store.NullTime(t)
 }
 
 // closedStoreCause is the error st fails with once closed, beneath the store's

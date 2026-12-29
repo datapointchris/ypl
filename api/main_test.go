@@ -623,7 +623,7 @@ func TestAProviderDownAtStartLeavesTheServiceServing(t *testing.T) {
 	defer st.Close()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		runs, err := st.Queries.ListNewestSyncRuns(context.Background(), 1)
+		runs, err := st.Reads.ListNewestSyncRuns(context.Background(), 1)
 		if err == nil && len(runs) == 1 {
 			break
 		}

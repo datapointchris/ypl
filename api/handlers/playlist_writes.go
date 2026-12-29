@@ -277,7 +277,7 @@ func (h *Handlers) currentDetails(w http.ResponseWriter, r *http.Request, id str
 	case written:
 		return youtube.PlaylistDetails{Title: stored.Title, Description: stored.Description}, true
 	case gone:
-		if err := h.store.Queries.DeletePlaylist(ctx, id); err != nil {
+		if err := h.store.InTx(ctx, func(tx *store.Tx) error { return tx.DeletePlaylist(ctx, id) }); err != nil {
 			h.writeInternalError(w, r, err)
 			return youtube.PlaylistDetails{}, false
 		}

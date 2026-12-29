@@ -298,8 +298,8 @@ func (h *Handlers) syncState(ctx context.Context, q *generated.Queries) (syncSta
 func syncRunFrom(row generated.SyncRun) syncRun {
 	return syncRun{
 		ID:                row.RunID,
-		StartedTs:         store.Timestamp(row.StartedTs),
-		FinishedTs:        store.Timestamp(row.FinishedTs),
+		StartedTs:         store.Timestamp(row.StartedTs.Time),
+		FinishedTs:        store.Timestamp(row.FinishedTs.Time),
 		QuotaDate:         row.QuotaDate,
 		Outcome:           row.Outcome,
 		Playlists:         row.Playlists,

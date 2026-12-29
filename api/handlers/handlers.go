@@ -35,6 +35,7 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/datapointchris/ypl/api/store"
+	"github.com/datapointchris/ypl/api/store/instant"
 	"github.com/datapointchris/ypl/api/tracing"
 	"github.com/datapointchris/ypl/api/wire"
 )
@@ -475,7 +476,7 @@ func nullableText(v sql.NullString) *string {
 }
 
 // nullableTimestamp is v as the API writes a time that may be absent.
-func nullableTimestamp(v sql.NullTime) *string {
+func nullableTimestamp(v instant.Null) *string {
 	if !v.Valid {
 		return nil
 	}

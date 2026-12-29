@@ -126,9 +126,11 @@ func TestADeleteTheDayCannotAffordWaitsForThePacificReset(t *testing.T) {
 	f := newFixture(t)
 	api := &fakeDataAPI{}
 	f.h.CallDataAPIWith(api)
-	err := f.st.Queries.InsertServiceCall(context.Background(), generated.InsertServiceCallParams{
-		ClientID: "ypl-svc-other", Method: youtube.MethodPlaylistItemsDelete, SentTs: store.Time(arrival),
-		QuotaDate: youtube.QuotaDate(arrival), Requests: 176, Units: 8_800,
+	err := f.st.InTx(context.Background(), func(tx *store.Tx) error {
+		return tx.InsertServiceCall(context.Background(), generated.InsertServiceCallParams{
+			ClientID: "ypl-svc-other", Method: youtube.MethodPlaylistItemsDelete, SentTs: store.Time(arrival),
+			QuotaDate: youtube.QuotaDate(arrival), Requests: 176, Units: 8_800,
+		})
 	})
 	if err != nil {
 		t.Fatal(err)

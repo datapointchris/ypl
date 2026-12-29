@@ -97,7 +97,7 @@ func TestTheHistoryAnswersLibraryVideosAndAJarReadSignedOutIsReported(t *testing
 	if len(entries) != 2 || entries[0].Video.ID != "b" || entries[0].Position != 2 {
 		t.Fatalf("history answered %+v, want b at 2 then a, skipping the video outside the library", entries)
 	}
-	stored, err := f.st.Queries.GetYouTubeSession(t.Context())
+	stored, err := f.st.Reads.GetYouTubeSession(t.Context())
 	if err != nil || strings.Contains(stored.CookieJar, "SID") {
 		t.Errorf("the store holds the jar as %q (%v), want it sealed", stored.CookieJar, err)
 	}

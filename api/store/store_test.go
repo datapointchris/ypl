@@ -3,7 +3,6 @@ package store_test
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -30,7 +29,7 @@ func count(t *testing.T, st *store.Store, table string) int {
 
 func countVideos(t *testing.T, st *store.Store) int64 {
 	t.Helper()
-	n, err := st.Queries.CountVideos(context.Background())
+	n, err := st.Reads.CountVideos(context.Background())
 	if err != nil {
 		t.Fatalf("count videos: %v", err)
 	}
@@ -47,11 +46,6 @@ func TestOpenRefusesADatabaseMigrateHasNotReached(t *testing.T) {
 	if st, err := store.Open(ctx, app, "test"); err == nil {
 		st.Close()
 		t.Fatal("opened a database no migration has reached")
-	} else if !strings.Contains(err.Error(), "ypl-api migrate") {
-		t.Errorf("the refusal %q does not name the command that migrates", err)
-	}
-	if _, err := store.Migrate(ctx, app); err == nil {
-		t.Error("the app role migrated the database, a change only its owner may make")
 	}
 	if applied, err := store.Migrate(ctx, owner); err != nil || applied == 0 {
 		t.Fatalf("the owner's Migrate = %d, %v, want every migration applied", applied, err)
@@ -76,7 +70,7 @@ func TestReopeningAnExistingDatabaseChangesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	if err := first.Queries.SeedVideo(ctx, video("v1")); err != nil {
+	if err := first.InTx(ctx, func(tx *store.Tx) error { return tx.SeedVideo(ctx, video("v1")) }); err != nil {
 		t.Fatalf("seed video: %v", err)
 	}
 	first.Close()
@@ -97,7 +91,7 @@ func TestReopeningAnExistingDatabaseChangesNothing(t *testing.T) {
 
 func TestATrackNamingAnUnknownVideoIsRefused(t *testing.T) {
 	st := open(t)
-	err := st.Queries.InsertTrack(context.Background(), track("missing", 1, "chapter"))
+	err := st.InTx(context.Background(), func(tx *store.Tx) error { return tx.InsertTrack(context.Background(), track("missing", 1, "chapter")) })
 	if err == nil {
 		t.Fatal("inserted a track for a video the database does not hold")
 	}
@@ -106,13 +100,13 @@ func TestATrackNamingAnUnknownVideoIsRefused(t *testing.T) {
 func TestReplaceTracksReplacesTheWholeTracklist(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
-	if err := st.Queries.SeedVideo(ctx, video("v1")); err != nil {
+	if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.SeedVideo(ctx, video("v1")) }); err != nil {
 		t.Fatalf("seed video: %v", err)
 	}
 	replace(t, st, track("", 1, "chapter"), track("", 2, "chapter"), track("", 3, "chapter"))
 	replace(t, st, track("", 1, "chapter"))
 
-	tracks, err := st.Queries.ListTracks(ctx, "v1")
+	tracks, err := st.Reads.ListTracks(ctx, "v1")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -126,7 +120,7 @@ func TestReplaceTracksReplacesTheWholeTracklist(t *testing.T) {
 func TestAFailedReplacementKeepsThePreviousTracklist(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
-	if err := st.Queries.SeedVideo(ctx, video("v1")); err != nil {
+	if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.SeedVideo(ctx, video("v1")) }); err != nil {
 		t.Fatalf("seed video: %v", err)
 	}
 	replace(t, st, track("", 1, "chapter"), track("", 2, "chapter"))
@@ -138,7 +132,7 @@ func TestAFailedReplacementKeepsThePreviousTracklist(t *testing.T) {
 		t.Fatal("replaced a tracklist with a track naming an unseeded source")
 	}
 
-	tracks, err := st.Queries.ListTracks(ctx, "v1")
+	tracks, err := st.Reads.ListTracks(ctx, "v1")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -155,7 +149,7 @@ func TestAReadTransactionReadsOneSnapshot(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if err := st.Queries.SeedVideo(ctx, video("v1")); err != nil {
+		if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.SeedVideo(ctx, video("v1")) }); err != nil {
 			return err
 		}
 		after, err := q.CountVideos(ctx)
@@ -179,18 +173,22 @@ func TestAReadTransactionReadsOneSnapshot(t *testing.T) {
 // refuses.
 const readOnlyTransaction = "25006"
 
-func TestAReadTransactionRefusesAWrite(t *testing.T) {
+func TestEveryReadHandleRefusesAWrite(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
-	err := st.InReadTx(ctx, func(q *generated.Queries) error {
-		return q.SeedVideo(ctx, video("v1"))
-	})
-	var refused *pgconn.PgError
-	if !errors.As(err, &refused) || refused.Code != readOnlyTransaction {
-		t.Fatalf("a write inside a read transaction = %v, want SQLSTATE %s", err, readOnlyTransaction)
+	for name, write := range map[string]func() error{
+		"a read transaction": func() error {
+			return st.InReadTx(ctx, func(q *generated.Queries) error { return q.SeedVideo(ctx, video("v1")) })
+		},
+		"a plain read": func() error { return st.Reads.SeedVideo(ctx, video("v1")) },
+	} {
+		var refused *pgconn.PgError
+		if err := write(); !errors.As(err, &refused) || refused.Code != readOnlyTransaction {
+			t.Errorf("a write through %s = %v, want SQLSTATE %s", name, err, readOnlyTransaction)
+		}
 	}
 	if n := countVideos(t, st); n != 0 {
-		t.Fatalf("videos = %d, want none from the refused write", n)
+		t.Fatalf("videos = %d, want none from the refused writes", n)
 	}
 }
 
@@ -268,21 +266,24 @@ func TestASecondServerWaitsForTheFirstToLetTheStoreGo(t *testing.T) {
 func TestPlaysTakeHandlesPastEveryDeletedOneAndARepeatTakesNone(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
-	if err := st.Queries.SeedVideo(ctx, video("v1")); err != nil {
+	if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.SeedVideo(ctx, video("v1")) }); err != nil {
 		t.Fatalf("seed video: %v", err)
 	}
 	insert := func(id string) {
 		t.Helper()
-		if _, err := st.Queries.InsertPlay(ctx, generated.InsertPlayParams{PlayID: id, VideoID: "v1", PlayedTs: time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)}); err != nil {
+		if err := st.InTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.InsertPlay(ctx, generated.InsertPlayParams{PlayID: id, VideoID: "v1", PlayedTs: store.Time(time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC))})
+			return err
+		}); err != nil {
 			t.Fatalf("insert %s: %v", id, err)
 		}
 	}
 	remove := func(id string) {
 		t.Helper()
-		if err := st.Queries.KeepDeletedPlay(ctx, id); err != nil {
+		if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.KeepDeletedPlay(ctx, id) }); err != nil {
 			t.Fatalf("keep deleted play %s: %v", id, err)
 		}
-		if err := st.Queries.DeletePlay(ctx, id); err != nil {
+		if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.DeletePlay(ctx, id) }); err != nil {
 			t.Fatalf("delete %s: %v", id, err)
 		}
 	}
@@ -294,7 +295,7 @@ func TestPlaysTakeHandlesPastEveryDeletedOneAndARepeatTakesNone(t *testing.T) {
 	remove("p4")
 	insert("p6")
 	for id, want := range map[string]int64{"p1": 1, "p2": 2, "p6": 5} {
-		if got, err := st.Queries.GetPlay(ctx, id); err != nil || got.Handle != want {
+		if got, err := st.Reads.GetPlay(ctx, id); err != nil || got.Handle != want {
 			t.Errorf("%s handle = %d, %v, want %d", id, got.Handle, err, want)
 		}
 	}

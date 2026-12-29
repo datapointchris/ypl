@@ -95,8 +95,8 @@ func (f *fixture) withRuns(t *testing.T) {
 	err := f.st.InTx(ctx, func(tx *store.Tx) error {
 		for i, r := range runs {
 			id, err := tx.InsertSyncRun(ctx, generated.InsertSyncRunParams{
-				StartedTs:          time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC),
-				FinishedTs:         time.Date(2026, 9, 17, 10, 0, 5, 0, time.UTC),
+				StartedTs:          store.Time(time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC)),
+				FinishedTs:         store.Time(time.Date(2026, 9, 17, 10, 0, 5, 0, time.UTC)),
 				QuotaDate:          "2026-09-17",
 				Outcome:            r.outcome,
 				Playlists:          int64(36 + i),
@@ -182,8 +182,8 @@ func TestSyncRunsDefaultToAPageOfTwenty(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	for range 21 {
-		run := generated.InsertSyncRunParams{StartedTs: time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC), FinishedTs: time.Date(2026, 9, 17, 10, 0, 5, 0, time.UTC), QuotaDate: "2026-09-17", Outcome: store.OutcomeOK}
-		if _, err := f.st.Queries.InsertSyncRun(ctx, run); err != nil {
+		run := generated.InsertSyncRunParams{StartedTs: store.Time(time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC)), FinishedTs: store.Time(time.Date(2026, 9, 17, 10, 0, 5, 0, time.UTC)), QuotaDate: "2026-09-17", Outcome: store.OutcomeOK}
+		if err := f.st.InTx(ctx, func(tx *store.Tx) error { _, err := tx.InsertSyncRun(ctx, run); return err }); err != nil {
 			t.Fatalf("insert run: %v", err)
 		}
 	}

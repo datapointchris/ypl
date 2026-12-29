@@ -24,7 +24,7 @@ func (p doorPauses) LatestPause(ctx context.Context) (ytdlp.Pause, bool, error) 
 	if err != nil {
 		return ytdlp.Pause{}, false, err
 	}
-	return ytdlp.Pause{At: row.PausedTs, Until: row.UntilTs, Cause: ytdlp.PauseCause(row.Cause), Error: row.Error}, true, nil
+	return ytdlp.Pause{At: row.PausedTs.Time, Until: row.UntilTs.Time, Cause: ytdlp.PauseCause(row.Cause), Error: row.Error}, true, nil
 }
 
 func (p doorPauses) RecordPause(ctx context.Context, pause ytdlp.Pause) error {

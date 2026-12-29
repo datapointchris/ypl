@@ -16,6 +16,7 @@ import (
 
 	"github.com/datapointchris/ypl/api/merge"
 	"github.com/datapointchris/ypl/api/store/generated"
+	"github.com/datapointchris/ypl/api/store/instant"
 	"github.com/datapointchris/ypl/api/tracklist"
 	"github.com/datapointchris/ypl/api/youtube"
 )
@@ -164,16 +165,17 @@ type BaseItem struct {
 	Placed  bool
 }
 
-// Store is a migrated database with its lookups seeded.
+// Store is a migrated database with its lookups seeded. Every write goes
+// through InTx, which holds the write lock, and every plain read goes through
+// Reads, whose connections refuse a write.
 type Store struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	readPool *pgxpool.Pool
+	queries  *generated.Queries
 
-	// Queries runs against the connection pool, one statement at a time. Writes
-	// that have to land together go through InTx.
-	Queries *generated.Queries
-
-	// Reads runs a plain read. It shares Queries' pool, because Postgres runs a
-	// read beside a write transaction rather than behind it.
+	// Reads runs a plain read, one statement at a time, on connections opened
+	// with default_transaction_read_only on. A write through it fails with
+	// SQLSTATE 25006.
 	Reads *generated.Queries
 }
 
@@ -196,20 +198,26 @@ func Open(ctx context.Context, login Login, application string) (*Store, error) 
 		return nil, fmt.Errorf("read the login %s: %w", login, err)
 	}
 	config.ConnConfig.RuntimeParams["application_name"] = application
+	readConfig := config.Copy()
+	readConfig.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("prepare connections to %s: %w", login, err)
 	}
-	queries := generated.New(pool)
-	st := &Store{pool: pool, Queries: queries, Reads: queries}
+	readPool, err := pgxpool.NewWithConfig(ctx, readConfig)
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("prepare read connections to %s: %w", login, err)
+	}
+	st := &Store{pool: pool, readPool: readPool, queries: generated.New(pool), Reads: generated.New(readPool)}
 	for _, step := range []func(context.Context) error{
 		func(ctx context.Context) error { return waitForServer(ctx, login, pool.Ping) },
-		func(ctx context.Context) error { return checkMigrated(ctx, pool) },
+		func(ctx context.Context) error { return checkMigrated(ctx, readPool) },
 		st.seed,
 		st.Rederive,
 	} {
 		if err := step(ctx); err != nil {
-			pool.Close()
+			st.Close()
 			return nil, err
 		}
 	}
@@ -258,9 +266,10 @@ func (s *Store) Rederive(ctx context.Context) error {
 	})
 }
 
-// Close closes the connection pool, once every connection taken from it is
+// Close closes both connection pools, once every connection taken from them is
 // back.
 func (s *Store) Close() {
+	s.readPool.Close()
 	s.pool.Close()
 }
 
@@ -276,7 +285,7 @@ func (s *Store) InTx(ctx context.Context, fn func(*Tx) error) error {
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
-	q := s.Queries.WithTx(tx)
+	q := s.queries.WithTx(tx)
 	if err := q.TakeWriteLock(ctx, writeLockKey); err != nil {
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 		return fmt.Errorf("wait for the other write transactions: %w", err)
@@ -296,12 +305,12 @@ func (s *Store) InTx(ctx context.Context, fn func(*Tx) error) error {
 // read, whatever commits on another connection meanwhile, and a write fn makes
 // fails.
 func (s *Store) InReadTx(ctx context.Context, fn func(*generated.Queries) error) error {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, err := s.readPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return fmt.Errorf("begin read transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	return fn(s.Queries.WithTx(tx))
+	return fn(s.Reads.WithTx(tx))
 }
 
 // ReplaceTracks sets a video's tracklist to tracks, removing every track it
@@ -480,48 +489,52 @@ func (tx *Tx) rewriteBaseSpan(ctx context.Context, playlistID string, stored, it
 }
 
 func (s *Store) seed(ctx context.Context) error {
+	return s.InTx(ctx, func(tx *Tx) error { return tx.seed(ctx) })
+}
+
+func (tx *Tx) seed(ctx context.Context) error {
 	for _, source := range tracklist.Sources {
 		said, err := description(trackSources, source)
 		if err == nil {
-			err = s.Queries.UpsertTrackSource(ctx, generated.UpsertTrackSourceParams{Source: string(source), Label: said.Label, Description: said.Description})
+			err = tx.UpsertTrackSource(ctx, generated.UpsertTrackSourceParams{Source: string(source), Label: said.Label, Description: said.Description})
 		}
 		if err != nil {
 			return fmt.Errorf("seed track source %s: %w", source, err)
 		}
 	}
 	for _, outcome := range syncOutcomes {
-		if err := s.Queries.UpsertSyncOutcome(ctx, outcome); err != nil {
+		if err := tx.UpsertSyncOutcome(ctx, outcome); err != nil {
 			return fmt.Errorf("seed sync outcome %s: %w", outcome.Outcome, err)
 		}
 	}
 	for _, stage := range syncStages {
-		if err := s.Queries.UpsertSyncStage(ctx, stage); err != nil {
+		if err := tx.UpsertSyncStage(ctx, stage); err != nil {
 			return fmt.Errorf("seed sync stage %s: %w", stage.Stage, err)
 		}
 	}
 	for _, privacy := range youtube.Privacies {
 		said, err := description(playlistPrivacies, privacy)
 		if err == nil {
-			err = s.Queries.UpsertPlaylistPrivacy(ctx, generated.UpsertPlaylistPrivacyParams{Privacy: privacy, Label: said.Label, Description: said.Description})
+			err = tx.UpsertPlaylistPrivacy(ctx, generated.UpsertPlaylistPrivacyParams{Privacy: privacy, Label: said.Label, Description: said.Description})
 		}
 		if err != nil {
 			return fmt.Errorf("seed playlist privacy %s: %w", privacy, err)
 		}
 	}
 	for _, outcome := range youtubeWriteOutcomes {
-		if err := s.Queries.UpsertYouTubeWriteOutcome(ctx, outcome); err != nil {
+		if err := tx.UpsertYouTubeWriteOutcome(ctx, outcome); err != nil {
 			return fmt.Errorf("seed YouTube write outcome %s: %w", outcome.Outcome, err)
 		}
 	}
 	for _, method := range youtubeWriteMethods {
-		if err := s.Queries.UpsertYouTubeWriteMethod(ctx, method); err != nil {
+		if err := tx.UpsertYouTubeWriteMethod(ctx, method); err != nil {
 			return fmt.Errorf("seed YouTube write method %s: %w", method.Method, err)
 		}
 	}
 	for _, sort := range merge.Sorts {
 		said, err := description(playlistSorts, sort)
 		if err == nil {
-			err = s.Queries.UpsertPlaylistSort(ctx, generated.UpsertPlaylistSortParams{Sort: string(sort), Label: said.Label, Description: said.Description})
+			err = tx.UpsertPlaylistSort(ctx, generated.UpsertPlaylistSortParams{Sort: string(sort), Label: said.Label, Description: said.Description})
 		}
 		if err != nil {
 			return fmt.Errorf("seed playlist sort %s: %w", sort, err)
@@ -547,13 +560,13 @@ func ItemWritesSince(ctx context.Context, q *generated.Queries, playlistID strin
 // Time is t as the store holds a time: in UTC, to the second. A time written
 // to the API is written from the stored one, so a time an answer carries can
 // name a row as a cursor.
-func Time(t time.Time) time.Time {
-	return t.UTC().Truncate(time.Second)
+func Time(t time.Time) instant.Instant {
+	return instant.Of(t)
 }
 
 // NullTime is t as a column that may be NULL holds it.
-func NullTime(t time.Time) sql.NullTime {
-	return sql.NullTime{Time: Time(t), Valid: true}
+func NullTime(t time.Time) instant.Null {
+	return instant.NullOf(t)
 }
 
 // Timestamp is t as the API writes a time: in UTC, to the second, in RFC 3339.

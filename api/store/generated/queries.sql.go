@@ -8,7 +8,8 @@ package generated
 import (
 	"context"
 	"database/sql"
-	"time"
+
+	"github.com/datapointchris/ypl/api/store/instant"
 )
 
 const bumpRevision = `-- name: BumpRevision :execrows
@@ -67,7 +68,7 @@ WHERE
 
 type CountItemWritesAfterParams struct {
 	PlaylistID sql.NullString
-	After      time.Time
+	After      instant.Instant
 }
 
 // How many writes to the items of a playlist settled after after, or were sent
@@ -391,7 +392,7 @@ WHERE pl.play_id = $1
 type GetPlayRow struct {
 	PlayID       string
 	Handle       int64
-	PlayedTs     time.Time
+	PlayedTs     instant.Instant
 	VideoID      string
 	Title        string
 	ChannelTitle string
@@ -428,7 +429,7 @@ WHERE pl.handle = $1
 type GetPlayByHandleRow struct {
 	PlayID       string
 	Handle       int64
-	PlayedTs     time.Time
+	PlayedTs     instant.Instant
 	VideoID      string
 	Title        string
 	ChannelTitle string
@@ -585,7 +586,7 @@ type GetRatingRow struct {
 	Message             sql.NullString
 	PositionSeconds     sql.NullInt64
 	IsPositionEstimated bool
-	RatedTs             time.Time
+	RatedTs             instant.Instant
 	VideoID             string
 	Title               string
 	ChannelTitle        string
@@ -710,9 +711,9 @@ WHERE session_id = 1
 
 type GetYouTubeSessionRow struct {
 	CookieJar     string
-	StoredTs      time.Time
-	LastOkTs      sql.NullTime
-	LastRefusedTs sql.NullTime
+	StoredTs      instant.Instant
+	LastOkTs      instant.Null
+	LastRefusedTs instant.Null
 	LastError     sql.NullString
 }
 
@@ -757,10 +758,10 @@ type GetYouTubeWriteRow struct {
 	VideoID    sql.NullString
 	EntryID    sql.NullInt64
 	Position   sql.NullInt64
-	SentTs     time.Time
+	SentTs     instant.Instant
 	QuotaDate  string
 	Outcome    string
-	SettledTs  sql.NullTime
+	SettledTs  instant.Null
 	Requests   sql.NullInt64
 	Units      sql.NullInt64
 	Error      sql.NullString
@@ -865,7 +866,7 @@ ON CONFLICT (play_id) DO NOTHING
 type InsertPlayParams struct {
 	PlayID   string
 	VideoID  string
-	PlayedTs time.Time
+	PlayedTs instant.Instant
 }
 
 // Records a play under the next handle, past every handle a deleted play
@@ -894,7 +895,7 @@ type InsertRatingParams struct {
 	Message             sql.NullString
 	PositionSeconds     sql.NullInt64
 	IsPositionEstimated bool
-	RatedTs             time.Time
+	RatedTs             instant.Instant
 }
 
 // Records a rating, and records nothing when one with that id is already
@@ -939,7 +940,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)
 type InsertServiceCallParams struct {
 	ClientID  string
 	Method    string
-	SentTs    time.Time
+	SentTs    instant.Instant
 	QuotaDate string
 	Requests  int64
 	Units     int64
@@ -995,8 +996,8 @@ RETURNING run_id
 `
 
 type InsertSyncRunParams struct {
-	StartedTs          time.Time
-	FinishedTs         time.Time
+	StartedTs          instant.Instant
+	FinishedTs         instant.Instant
 	QuotaDate          string
 	Outcome            string
 	Playlists          int64
@@ -1100,7 +1101,7 @@ type InsertYouTubeWriteParams struct {
 	VideoID    sql.NullString
 	EntryID    sql.NullInt64
 	Position   sql.NullInt64
-	SentTs     time.Time
+	SentTs     instant.Instant
 	QuotaDate  string
 }
 
@@ -1127,8 +1128,8 @@ VALUES ($1, $2, $3, $4)
 `
 
 type InsertYtdlpPauseParams struct {
-	PausedTs time.Time
-	UntilTs  time.Time
+	PausedTs instant.Instant
+	UntilTs  instant.Instant
 	Cause    string
 	Error    string
 }
@@ -1197,7 +1198,7 @@ LIMIT 1
 
 type LatestPlaylistWriteSettledAfterParams struct {
 	PlaylistID   sql.NullString
-	SettledAfter sql.NullTime
+	SettledAfter instant.Null
 }
 
 type LatestPlaylistWriteSettledAfterRow struct {
@@ -1221,9 +1222,9 @@ WHERE latest_id = 1
 `
 
 // When enrichment last began a read of a video, and no row when it never has.
-func (q *Queries) LatestVideoReadStarted(ctx context.Context) (time.Time, error) {
+func (q *Queries) LatestVideoReadStarted(ctx context.Context) (instant.Instant, error) {
 	row := q.db.QueryRow(ctx, latestVideoReadStarted)
-	var started_ts time.Time
+	var started_ts instant.Instant
 	err := row.Scan(&started_ts)
 	return started_ts, err
 }
@@ -1240,8 +1241,8 @@ LIMIT 1
 `
 
 type LatestYtdlpPauseRow struct {
-	PausedTs time.Time
-	UntilTs  time.Time
+	PausedTs instant.Instant
+	UntilTs  instant.Instant
 	Cause    string
 	Error    string
 }
@@ -1489,7 +1490,7 @@ type ListLibraryVideosRow struct {
 	ChannelTitle    string
 	DurationSeconds sql.NullInt64
 	UploadDate      sql.NullString
-	EnrichedTs      sql.NullTime
+	EnrichedTs      instant.Null
 	TrackCount      int64
 }
 
@@ -1541,7 +1542,7 @@ LIMIT $1::BIGINT
 type ListNewestPlaysRow struct {
 	PlayID       string
 	Handle       int64
-	PlayedTs     time.Time
+	PlayedTs     instant.Instant
 	VideoID      string
 	Title        string
 	ChannelTitle string
@@ -1725,7 +1726,7 @@ type ListPlaylistEntriesRow struct {
 	DurationSeconds sql.NullInt64
 	UploadDate      sql.NullString
 	IsUnavailable   bool
-	EnrichedTs      sql.NullTime
+	EnrichedTs      instant.Null
 	TrackCount      int64
 }
 
@@ -1799,7 +1800,7 @@ ORDER BY read_ts ASC NULLS FIRST, playlist_id COLLATE "C"
 
 type ListPlaylistReadsRow struct {
 	PlaylistID    string
-	ReadTs        sql.NullTime
+	ReadTs        instant.Null
 	ReadItemCount sql.NullInt64
 }
 
@@ -2007,7 +2008,7 @@ LIMIT $3::BIGINT
 `
 
 type ListPlaysBeforeParams struct {
-	PlayedTs time.Time
+	PlayedTs instant.Instant
 	PlayID   string
 	MaxRows  int64
 }
@@ -2015,7 +2016,7 @@ type ListPlaysBeforeParams struct {
 type ListPlaysBeforeRow struct {
 	PlayID       string
 	Handle       int64
-	PlayedTs     time.Time
+	PlayedTs     instant.Instant
 	VideoID      string
 	Title        string
 	ChannelTitle string
@@ -2068,7 +2069,7 @@ ORDER BY pl.handle
 type ListPlaysByTailRow struct {
 	PlayID       string
 	Handle       int64
-	PlayedTs     time.Time
+	PlayedTs     instant.Instant
 	VideoID      string
 	Title        string
 	ChannelTitle string
@@ -2229,7 +2230,7 @@ LIMIT $4::BIGINT
 
 type ListRatingsParams struct {
 	VideoID  sql.NullString
-	BeforeTs sql.NullTime
+	BeforeTs instant.Null
 	BeforeID sql.NullString
 	MaxRows  int64
 }
@@ -2240,7 +2241,7 @@ type ListRatingsRow struct {
 	Message             sql.NullString
 	PositionSeconds     sql.NullInt64
 	IsPositionEstimated bool
-	RatedTs             time.Time
+	RatedTs             instant.Instant
 	VideoID             string
 	Title               string
 	ChannelTitle        string
@@ -2307,7 +2308,7 @@ type ListRatingsOfVideoRow struct {
 	Message             sql.NullString
 	PositionSeconds     sql.NullInt64
 	IsPositionEstimated bool
-	RatedTs             time.Time
+	RatedTs             instant.Instant
 	VideoID             string
 	Title               string
 	ChannelTitle        string
@@ -2955,7 +2956,7 @@ LIMIT $2::BIGINT
 `
 
 type ListVideosToEnrichParams struct {
-	Now       sql.NullTime
+	Now       instant.Null
 	MaxVideos int64
 }
 
@@ -3070,7 +3071,7 @@ ON CONFLICT (latest_id) DO UPDATE SET
 
 type RecordVideoReadStartedParams struct {
 	VideoID   string
-	StartedTs time.Time
+	StartedTs instant.Instant
 }
 
 // Records that enrichment is about to send a read of the video.
@@ -3088,7 +3089,7 @@ WHERE session_id = 1
 
 type RecordYouTubeSessionOKParams struct {
 	CookieJar string
-	ReadTs    sql.NullTime
+	ReadTs    instant.Null
 }
 
 // Keeps the jar yt-dlp wrote back after a read YouTube answered signed in.
@@ -3105,7 +3106,7 @@ WHERE session_id = 1
 `
 
 type RecordYouTubeSessionRefusedParams struct {
-	ReadTs    sql.NullTime
+	ReadTs    instant.Null
 	LastError sql.NullString
 }
 
@@ -3137,7 +3138,7 @@ type SeedVideoParams struct {
 	Description     sql.NullString
 	UploadDate      sql.NullString
 	IsUnavailable   bool
-	EnrichedTs      sql.NullTime
+	EnrichedTs      instant.Null
 }
 
 // Writes every column of a video, which is how a test sets one up. Nothing the
@@ -3222,7 +3223,7 @@ WHERE playlist_id = $2
 `
 
 type SetPlaylistReadTsParams struct {
-	ReadTs     sql.NullTime
+	ReadTs     instant.Null
 	PlaylistID string
 }
 
@@ -3307,7 +3308,7 @@ type SetVideoEnrichmentParams struct {
 	DurationSeconds sql.NullInt64
 	Description     sql.NullString
 	UploadDate      sql.NullString
-	EnrichedTs      sql.NullTime
+	EnrichedTs      instant.Null
 	VideoID         string
 }
 
@@ -3357,7 +3358,7 @@ ON CONFLICT (session_id) DO UPDATE SET
 
 type SetYouTubeSessionParams struct {
 	CookieJar string
-	StoredTs  time.Time
+	StoredTs  instant.Instant
 }
 
 // Replaces the session with a new cookie jar, read signed in at stored_ts.
@@ -3382,7 +3383,7 @@ type SettleYouTubeWriteParams struct {
 	PlaylistID sql.NullString
 	ItemID     sql.NullString
 	Outcome    string
-	SettledTs  sql.NullTime
+	SettledTs  instant.Null
 	Requests   sql.NullInt64
 	Units      sql.NullInt64
 	Error      sql.NullString
@@ -3436,7 +3437,7 @@ type SumRunsSinceRow struct {
 
 // The tracklist reads and the probe misses of the runs that finished after
 // since.
-func (q *Queries) SumRunsSince(ctx context.Context, since time.Time) (SumRunsSinceRow, error) {
+func (q *Queries) SumRunsSince(ctx context.Context, since instant.Instant) (SumRunsSinceRow, error) {
 	row := q.db.QueryRow(ctx, sumRunsSince, since)
 	var i SumRunsSinceRow
 	err := row.Scan(&i.VideoReads, &i.ProbeMisses)
@@ -3592,10 +3593,10 @@ ON CONFLICT (video_id) DO UPDATE SET
 
 type UpsertEnrichFailureParams struct {
 	VideoID     string
-	AttemptedTs time.Time
+	AttemptedTs instant.Instant
 	Reason      string
 	Attempts    int64
-	RetryTs     sql.NullTime
+	RetryTs     instant.Null
 }
 
 func (q *Queries) UpsertEnrichFailure(ctx context.Context, arg UpsertEnrichFailureParams) error {

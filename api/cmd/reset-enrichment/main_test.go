@@ -10,6 +10,7 @@ import (
 
 	"github.com/datapointchris/ypl/api/store"
 	"github.com/datapointchris/ypl/api/store/generated"
+	"github.com/datapointchris/ypl/api/store/instant"
 	"github.com/datapointchris/ypl/api/store/storetest"
 )
 
@@ -23,7 +24,7 @@ func newStore(t *testing.T) *store.Store {
 	ctx := context.Background()
 	st := storetest.Open(t)
 	err := st.InTx(ctx, func(tx *store.Tx) error {
-		for video, retry := range map[string]sql.NullTime{
+		for video, retry := range map[string]instant.Null{
 			"vheld":  {},
 			"vlater": {Time: read.Add(24 * time.Hour), Valid: true},
 		} {
@@ -33,12 +34,12 @@ func newStore(t *testing.T) *store.Store {
 			if _, err := tx.SetVideoEnrichment(ctx, generated.SetVideoEnrichmentParams{
 				VideoID:     video,
 				Description: sql.NullString{Valid: true},
-				EnrichedTs:  sql.NullTime{Time: read, Valid: true},
+				EnrichedTs:  store.NullTime(read),
 			}); err != nil {
 				return err
 			}
 			failure := generated.UpsertEnrichFailureParams{
-				VideoID: video, AttemptedTs: read, Reason: "sign in to confirm your age", Attempts: 6, RetryTs: retry,
+				VideoID: video, AttemptedTs: store.Time(read), Reason: "sign in to confirm your age", Attempts: 6, RetryTs: retry,
 			}
 			if err := tx.UpsertEnrichFailure(ctx, failure); err != nil {
 				return err
@@ -74,7 +75,7 @@ func TestItShowsOnlyTheVideosEnrichmentStoppedReading(t *testing.T) {
 	if len(rep.Held) != 1 || rep.Held[0].VideoID != "vheld" || rep.Held[0].Attempts != 6 || rep.Cleared != 0 {
 		t.Fatalf("report %+v, want vheld alone, shown and not cleared", rep)
 	}
-	if _, err := st.Queries.GetEnrichFailure(context.Background(), "vheld"); err != nil {
+	if _, err := st.Reads.GetEnrichFailure(context.Background(), "vheld"); err != nil {
 		t.Fatalf("vheld's mark after a run that only looked: %v", err)
 	}
 }
@@ -89,18 +90,18 @@ func TestClearingPutsAHeldVideoBackInTheQueue(t *testing.T) {
 	if len(rep.Held) != 1 || rep.Cleared != 1 {
 		t.Fatalf("report %+v, want the one held video shown and cleared", rep)
 	}
-	if _, err := st.Queries.GetEnrichFailure(ctx, "vheld"); err == nil {
+	if _, err := st.Reads.GetEnrichFailure(ctx, "vheld"); err == nil {
 		t.Fatal("vheld kept its mark after it was cleared")
 	}
-	video, err := st.Queries.GetVideo(ctx, "vheld")
+	video, err := st.Reads.GetVideo(ctx, "vheld")
 	if err != nil || video.EnrichedTs.Valid {
 		t.Fatalf("vheld = %+v, %v, want the read forgotten so the queue offers it", video, err)
 	}
-	later, err := st.Queries.GetVideo(ctx, "vlater")
+	later, err := st.Reads.GetVideo(ctx, "vlater")
 	if err != nil || !later.EnrichedTs.Valid {
 		t.Fatalf("vlater = %+v, %v, want its read kept, since it was never held back", later, err)
 	}
-	if _, err := st.Queries.GetEnrichFailure(ctx, "vlater"); err != nil {
+	if _, err := st.Reads.GetEnrichFailure(ctx, "vlater"); err != nil {
 		t.Fatalf("vlater's mark: %v, want it kept", err)
 	}
 }

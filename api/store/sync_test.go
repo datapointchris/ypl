@@ -19,12 +19,14 @@ func withPlaylist(t *testing.T) *store.Store {
 	ctx := context.Background()
 	st := open(t)
 	for _, id := range []string{"a", "b", "c"} {
-		if err := st.Queries.UpsertAvailableVideo(ctx, generated.UpsertAvailableVideoParams{VideoID: id, Title: "Video " + id, ChannelTitle: "Channel"}); err != nil {
+		if err := st.InTx(ctx, func(tx *store.Tx) error {
+			return tx.UpsertAvailableVideo(ctx, generated.UpsertAvailableVideoParams{VideoID: id, Title: "Video " + id, ChannelTitle: "Channel"})
+		}); err != nil {
 			t.Fatalf("upsert video %s: %v", id, err)
 		}
 	}
 	playlist := generated.UpsertPlaylistParams{PlaylistID: "PLA", Title: "A", Description: "", Privacy: "private"}
-	if err := st.Queries.UpsertPlaylist(ctx, playlist); err != nil {
+	if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.UpsertPlaylist(ctx, playlist) }); err != nil {
 		t.Fatalf("upsert playlist: %v", err)
 	}
 	return st
@@ -68,7 +70,7 @@ func refuseWrite(t *testing.T, st *store.Store, playlist string) int64 {
 
 func state(t *testing.T, st *store.Store, playlist string) generated.GetPlaylistStateRow {
 	t.Helper()
-	row, err := st.Queries.GetPlaylistState(context.Background(), playlist)
+	row, err := st.Reads.GetPlaylistState(context.Background(), playlist)
 	if err != nil {
 		t.Fatalf("read the state of %s: %v", playlist, err)
 	}
@@ -77,7 +79,7 @@ func state(t *testing.T, st *store.Store, playlist string) generated.GetPlaylist
 
 func entries(t *testing.T, st *store.Store, playlist string) []store.Entry {
 	t.Helper()
-	held, err := store.Entries(context.Background(), st.Queries, playlist)
+	held, err := store.Entries(context.Background(), st.Reads, playlist)
 	if err != nil {
 		t.Fatalf("Entries: %v", err)
 	}
@@ -185,7 +187,7 @@ func TestReplaceBaseLeavesTheBaseItWasGiven(t *testing.T) {
 		if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.ReplaceBase(ctx, "PLA", items) }); err != nil {
 			t.Fatalf("replace the base with %v: %v", items, err)
 		}
-		if got, err := store.Base(ctx, st.Queries, "PLA"); err != nil || !slices.Equal(got, items) {
+		if got, err := store.Base(ctx, st.Reads, "PLA"); err != nil || !slices.Equal(got, items) {
 			t.Fatalf("base = %v, %v, want %v", got, err, items)
 		}
 	}
@@ -252,7 +254,7 @@ func TestDeletingAPlaylistDeletesItsEntriesAndBase(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("replace the base: %v", err)
 	}
-	if err := st.Queries.DeletePlaylist(ctx, "PLA"); err != nil {
+	if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.DeletePlaylist(ctx, "PLA") }); err != nil {
 		t.Fatalf("delete playlist: %v", err)
 	}
 	if n, m := count(t, st, "playlist_entries"), count(t, st, "base_items"); n != 0 || m != 0 {
@@ -263,16 +265,25 @@ func TestDeletingAPlaylistDeletesItsEntriesAndBase(t *testing.T) {
 func TestARevisionCountsOnlyFromTheRevisionHeld(t *testing.T) {
 	st := withPlaylist(t)
 	ctx := context.Background()
-	held, err := st.Queries.GetPlaylistState(ctx, "PLA")
+	held, err := st.Reads.GetPlaylistState(ctx, "PLA")
 	if err != nil || held.Revision != 1 || held.Sort != store.SortManual || held.UnansweredWriteID.Valid || held.RefusedWriteID.Valid {
 		t.Fatalf("a new playlist's state = %+v, %v, want revision 1, sorted manually, with no write unanswered or refused", held, err)
 	}
-	bump := generated.BumpRevisionParams{PlaylistID: "PLA", Revision: 1}
-	if n, err := st.Queries.BumpRevision(ctx, bump); err != nil || n != 1 {
-		t.Fatalf("BumpRevision from 1 = %d, %v, want 1 row", n, err)
+	bump := func() (n int64) {
+		t.Helper()
+		if err := st.InTx(ctx, func(tx *store.Tx) (err error) {
+			n, err = tx.BumpRevision(ctx, generated.BumpRevisionParams{PlaylistID: "PLA", Revision: 1})
+			return err
+		}); err != nil {
+			t.Fatalf("BumpRevision from 1: %v", err)
+		}
+		return n
 	}
-	if n, err := st.Queries.BumpRevision(ctx, bump); err != nil || n != 0 {
-		t.Fatalf("BumpRevision from 1 again = %d, %v, want no row, since the playlist is at 2", n, err)
+	if n := bump(); n != 1 {
+		t.Fatalf("BumpRevision from 1 = %d, want 1 row", n)
+	}
+	if n := bump(); n != 0 {
+		t.Fatalf("BumpRevision from 1 again = %d, want no row, since the playlist is at 2", n)
 	}
 }
 
@@ -329,7 +340,7 @@ func TestRederiveBringsEveryStoredTrackToThisParser(t *testing.T) {
 		t.Fatalf("Rederive: %v", err)
 	}
 
-	tracks, err := st.Queries.ListTracks(ctx, "a")
+	tracks, err := st.Reads.ListTracks(ctx, "a")
 	if err != nil || len(tracks) != 6 {
 		t.Fatalf("tracks of a = %+v, %v, want the six stored", tracks, err)
 	}
@@ -345,7 +356,7 @@ func TestRederiveBringsEveryStoredTrackToThisParser(t *testing.T) {
 		t.Errorf("tracks = %q, want %q: markers, an unidentified artist and a track number gone, an asterisk in a name kept", got, want)
 	}
 
-	oriented, err := st.Queries.ListTracks(ctx, "t")
+	oriented, err := st.Reads.ListTracks(ctx, "t")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +372,7 @@ func TestRederiveBringsEveryStoredTrackToThisParser(t *testing.T) {
 		t.Errorf("tracks of t = %q, want %q: read artist first, its annotation on the title, its artist-first line as written", got, want)
 	}
 	for video, artist := range map[string]string{"w": "Monolink", "m": "Worakls", "u": "Ada"} {
-		if first, err := st.Queries.ListTracks(ctx, video); err != nil || first[0].Artist.String != artist {
+		if first, err := st.Reads.ListTracks(ctx, video); err != nil || first[0].Artist.String != artist {
 			t.Errorf("tracks of %s = %+v, %v, want %s's first", video, first, err, artist)
 		}
 	}
@@ -369,7 +380,9 @@ func TestRederiveBringsEveryStoredTrackToThisParser(t *testing.T) {
 
 func TestAPlaylistWithAnUnknownPrivacyIsRefused(t *testing.T) {
 	st := open(t)
-	err := st.Queries.UpsertPlaylist(context.Background(), generated.UpsertPlaylistParams{PlaylistID: "PLA", Title: "A", Privacy: "someFuturePrivacy"})
+	err := st.InTx(context.Background(), func(tx *store.Tx) error {
+		return tx.UpsertPlaylist(context.Background(), generated.UpsertPlaylistParams{PlaylistID: "PLA", Title: "A", Privacy: "someFuturePrivacy"})
+	})
 	if err == nil {
 		t.Fatal("stored a playlist with a privacy the vocabulary does not hold")
 	}
@@ -378,24 +391,30 @@ func TestAPlaylistWithAnUnknownPrivacyIsRefused(t *testing.T) {
 func TestAReadOfAnUnavailableVideoKeepsItsStoredTitle(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
-	if err := st.Queries.SeedVideo(ctx, generated.SeedVideoParams{
-		VideoID: "v1", Title: "A Mix", ChannelTitle: "A Channel", Description: sql.NullString{String: "tracklist", Valid: true},
+	if err := st.InTx(ctx, func(tx *store.Tx) error {
+		return tx.SeedVideo(ctx, generated.SeedVideoParams{
+			VideoID: "v1", Title: "A Mix", ChannelTitle: "A Channel", Description: sql.NullString{String: "tracklist", Valid: true},
+		})
 	}); err != nil {
 		t.Fatalf("import: %v", err)
 	}
 
-	if err := st.Queries.UpsertUnavailableVideo(ctx, generated.UpsertUnavailableVideoParams{VideoID: "v1", Title: "Private video"}); err != nil {
+	if err := st.InTx(ctx, func(tx *store.Tx) error {
+		return tx.UpsertUnavailableVideo(ctx, generated.UpsertUnavailableVideoParams{VideoID: "v1", Title: "Private video"})
+	}); err != nil {
 		t.Fatalf("upsert unavailable: %v", err)
 	}
-	got, err := st.Queries.GetVideo(ctx, "v1")
+	got, err := st.Reads.GetVideo(ctx, "v1")
 	if err != nil || got.Title != "A Mix" || got.ChannelTitle != "A Channel" || !got.IsUnavailable {
 		t.Fatalf("video %+v, %v, want A Mix by A Channel marked unavailable", got, err)
 	}
 
-	if err := st.Queries.UpsertAvailableVideo(ctx, generated.UpsertAvailableVideoParams{VideoID: "v1", Title: "A Mix, Renamed", ChannelTitle: "A Channel"}); err != nil {
+	if err := st.InTx(ctx, func(tx *store.Tx) error {
+		return tx.UpsertAvailableVideo(ctx, generated.UpsertAvailableVideoParams{VideoID: "v1", Title: "A Mix, Renamed", ChannelTitle: "A Channel"})
+	}); err != nil {
 		t.Fatalf("upsert available: %v", err)
 	}
-	got, err = st.Queries.GetVideo(ctx, "v1")
+	got, err = st.Reads.GetVideo(ctx, "v1")
 	if err != nil || got.Title != "A Mix, Renamed" || got.IsUnavailable || got.Description.String != "tracklist" {
 		t.Fatalf("video %+v, %v, want the new title, available, with its description kept", got, err)
 	}
@@ -404,10 +423,12 @@ func TestAReadOfAnUnavailableVideoKeepsItsStoredTitle(t *testing.T) {
 func TestAnUnavailableVideoTheStoreHasNeverSeenTakesTheReadTitle(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
-	if err := st.Queries.UpsertUnavailableVideo(ctx, generated.UpsertUnavailableVideoParams{VideoID: "v1", Title: "Deleted video"}); err != nil {
+	if err := st.InTx(ctx, func(tx *store.Tx) error {
+		return tx.UpsertUnavailableVideo(ctx, generated.UpsertUnavailableVideoParams{VideoID: "v1", Title: "Deleted video"})
+	}); err != nil {
 		t.Fatalf("upsert unavailable: %v", err)
 	}
-	got, err := st.Queries.GetVideo(ctx, "v1")
+	got, err := st.Reads.GetVideo(ctx, "v1")
 	if err != nil || got.Title != "Deleted video" || got.ChannelTitle != "" || !got.IsUnavailable {
 		t.Fatalf("video %+v, %v, want Deleted video with no channel, unavailable", got, err)
 	}
@@ -429,25 +450,31 @@ func TestQuotaRefusalsCountOnlyTheirDate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = st.Queries.InsertSyncRun(ctx, generated.InsertSyncRunParams{
-			StartedTs: day.Add(8 * time.Hour), FinishedTs: day.Add(8*time.Hour + time.Minute), QuotaDate: run.date, Outcome: run.outcome,
+		err = st.InTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.InsertSyncRun(ctx, generated.InsertSyncRunParams{
+				StartedTs: store.Time(day.Add(8 * time.Hour)), FinishedTs: store.Time(day.Add(8*time.Hour + time.Minute)), QuotaDate: run.date, Outcome: run.outcome,
+			})
+			return err
 		})
 		if err != nil {
 			t.Fatalf("insert run: %v", err)
 		}
 	}
-	if spent, err := st.Queries.CountQuotaSpentRuns(ctx, "2026-09-17"); err != nil || spent != 0 {
+	if spent, err := st.Reads.CountQuotaSpentRuns(ctx, "2026-09-17"); err != nil || spent != 0 {
 		t.Errorf("quota refusals on 2026-09-17 = %d, %v, want 0", spent, err)
 	}
-	if spent, err := st.Queries.CountQuotaSpentRuns(ctx, "2026-09-16"); err != nil || spent != 1 {
+	if spent, err := st.Reads.CountQuotaSpentRuns(ctx, "2026-09-16"); err != nil || spent != 1 {
 		t.Errorf("quota refusals on 2026-09-16 = %d, %v, want 1", spent, err)
 	}
 }
 
 func TestARunWithAnUnknownOutcomeIsRefused(t *testing.T) {
 	st := open(t)
-	_, err := st.Queries.InsertSyncRun(context.Background(), generated.InsertSyncRunParams{
-		StartedTs: sent, FinishedTs: sent.Add(time.Minute), QuotaDate: "2026-09-17", Outcome: "unseeded",
+	err := st.InTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.InsertSyncRun(context.Background(), generated.InsertSyncRunParams{
+			StartedTs: store.Time(sent), FinishedTs: store.Time(sent.Add(time.Minute)), QuotaDate: "2026-09-17", Outcome: "unseeded",
+		})
+		return err
 	})
 	if err == nil {
 		t.Fatal("stored a run with an outcome the vocabulary does not hold")

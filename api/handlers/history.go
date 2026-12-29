@@ -302,7 +302,7 @@ func (h *Handlers) setSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.history.at, h.history.last = h.now(), entries
-	storedTs := store.Timestamp(storedAt)
+	storedTs := store.Timestamp(storedAt.Time)
 	wire.JSON(w, http.StatusOK, youtubeSession{StoredTs: storedTs, LastOKTs: &storedTs})
 }
 
@@ -329,7 +329,7 @@ func sessionState(ctx context.Context, q *generated.Queries) (*youtubeSession, e
 		return nil, err
 	}
 	return &youtubeSession{
-		StoredTs:      store.Timestamp(row.StoredTs),
+		StoredTs:      store.Timestamp(row.StoredTs.Time),
 		LastOKTs:      nullableTimestamp(row.LastOkTs),
 		LastRefusedTs: nullableTimestamp(row.LastRefusedTs),
 		LastError:     nullableText(row.LastError),

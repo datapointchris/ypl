@@ -18,7 +18,7 @@ The server, on the machine it is deployed to:
 | yt-dlp | `api/ytdlp` | YouTube, over HTTPS, through a subprocess, one at a time through the door: signed in as nobody for a video's tracklist, comments, captions, transcript or audio and for a person's own command line, and with the stored cookie jar for the watch history. yt-dlp starts deno, ffmpeg and ffprobe, and ffmpeg reads a stream itself for a person's `--download-sections` | Nothing, the address's standing with YouTube, and the account's for history reads |
 | The identity provider | `goapiauth` | The issuer `OIDC_ISSUER` names, for its discovery document, and the address that document gives for the keys that sign access tokens. The keys are read again as they age, and when a token matches none of them | Nothing |
 | The trace exporter | `api/tracing` | The OTLP/HTTP endpoint `OTEL_EXPORTER_OTLP_ENDPOINT` names, only where it is set | Nothing |
-| The store | `api/store` | The Postgres database the five `POSTGRES_*` variables name: as its app role for the server and `reset-enrichment`, and as its owner for `ypl-api migrate`, the one command that changes a table | A pool of connections, and one more that holds the server's lock |
+| The store | `api/store` | The Postgres database the five `POSTGRES_*` variables name: as its app role for the server and `reset-enrichment`, and as its owner for `ypl-api migrate`, the one command that changes a table | Two pools of connections, one of which refuses every write, and one more connection that holds the server's lock |
 
 A request's span is what crosses to the trace exporter. It holds the method, the route, the status,
 the reference the path names (a playlist's title or slug, a video's id), the caller's subject and
@@ -239,10 +239,15 @@ route's answer to a read with every field filled.
 ## The store's tests start a Postgres of their own
 
 `api/store/storetest` starts Postgres in Docker through testcontainers, at the major version the
-deployment runs. It migrates one template database as its owner, and gives each test a clone that
-it queries as the app role, so a test reaches only what the server's own login reaches. So
-`go test ./...` in `api/` needs a Docker daemon. `TEST_DATABASE_URL` names a server to use instead,
-and a `-short` run skips every test that needs one.
+deployment runs. Each test binary migrates a template database of its own as its owner, and gives
+each test a clone that it queries as the app role, so a test reaches only what the server's own
+login reaches. So `go test ./...` in `api/` needs a Docker daemon. `TEST_DATABASE_URL` names a
+server to use instead, which every package's binary then shares, and a `-short` run skips every
+test that needs one.
+
+Every write goes through `Store.InTx`, which takes the write lock, and every plain read goes through
+`Store.Reads`, whose connections refuse a write. A test seeds its rows through `InTx` too. Every
+`TIMESTAMPTZ` column reads and writes `store/instant`'s types, which store whole seconds in UTC.
 
 The app role cannot change a table, so a schema change is a new goose file under
 `api/store/migrations/`, which `ypl-api migrate` applies as the owner before the server starts. The

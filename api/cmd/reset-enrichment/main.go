@@ -111,7 +111,7 @@ func reset(ctx context.Context, st *store.Store, clear bool, stdout io.Writer) e
 	for _, row := range rows {
 		rep.Held = append(rep.Held, held{
 			VideoID:     row.VideoID,
-			AttemptedTs: store.Timestamp(row.AttemptedTs),
+			AttemptedTs: store.Timestamp(row.AttemptedTs.Time),
 			Attempts:    row.Attempts,
 			Reason:      row.Reason,
 		})

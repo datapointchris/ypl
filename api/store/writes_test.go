@@ -68,7 +68,7 @@ func TestAWriteIsRecordedPendingAndSettlesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginWrite: %v", err)
 	}
-	pending, err := st.Queries.GetYouTubeWrite(ctx, id)
+	pending, err := st.Reads.GetYouTubeWrite(ctx, id)
 	if err != nil || pending.Outcome != store.WritePending || pending.PlaylistID.Valid || !pending.SentTs.Equal(sent) || pending.QuotaDate != "2026-09-17" || pending.Units.Valid {
 		t.Fatalf("pending write = %+v, %v, want it pending on the Pacific date with no playlist or cost", pending, err)
 	}
@@ -77,7 +77,7 @@ func TestAWriteIsRecordedPendingAndSettlesOnce(t *testing.T) {
 	if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.SettleWrite(ctx, settlement) }); err != nil {
 		t.Fatalf("SettleWrite: %v", err)
 	}
-	settled, err := st.Queries.GetYouTubeWrite(ctx, id)
+	settled, err := st.Reads.GetYouTubeWrite(ctx, id)
 	if err != nil || settled.Outcome != store.WriteApplied || settled.PlaylistID.String != "PLnew" || !settled.SettledTs.Time.Equal(sent.Add(time.Second)) || settled.Requests.Int64 != 2 || settled.Units.Int64 != 100 || settled.Error.Valid {
 		t.Fatalf("settled write = %+v, %v, want it applied to PLnew at 05:00:01 UTC costing 2 requests and 100 units", settled, err)
 	}
@@ -109,10 +109,10 @@ func TestAnItemWriteRecordsWhatItNamed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SettleWrite: %v", err)
 	}
-	if row, err := st.Queries.GetYouTubeWrite(ctx, insert); err != nil || row.VideoID.String != "a" || row.EntryID.Int64 != 7 || row.Position.Int64 != 2 || row.ItemID.String != "i9" {
+	if row, err := st.Reads.GetYouTubeWrite(ctx, insert); err != nil || row.VideoID.String != "a" || row.EntryID.Int64 != 7 || row.Position.Int64 != 2 || row.ItemID.String != "i9" {
 		t.Errorf("insert = %+v, %v, want video a for entry 7 at 2 made as item i9", row, err)
 	}
-	if row, err := st.Queries.GetYouTubeWrite(ctx, move); err != nil || row.ItemID.String != "i1" || !row.Position.Valid || row.Position.Int64 != 0 || row.VideoID.Valid || row.EntryID.Valid {
+	if row, err := st.Reads.GetYouTubeWrite(ctx, move); err != nil || row.ItemID.String != "i1" || !row.Position.Valid || row.Position.Int64 != 0 || row.VideoID.Valid || row.EntryID.Valid {
 		t.Errorf("move = %+v, %v, want item i1 to 0 and no video or entry", row, err)
 	}
 }
@@ -174,7 +174,7 @@ func TestWriteNewerThanReadFindsOnlyAnAnsweredWriteWithinTheLag(t *testing.T) {
 		{"PLZ", answered, ""},
 	}
 	for _, c := range cases {
-		method, ok, err := store.WriteNewerThanRead(ctx, st.Queries, c.playlist, c.readAt)
+		method, ok, err := store.WriteNewerThanRead(ctx, st.Reads, c.playlist, c.readAt)
 		if err != nil || method != c.method || ok != (c.method != "") {
 			t.Errorf("WriteNewerThanRead(%s, read %s) = %q, %v, %v, want %q", c.playlist, c.readAt.Sub(answered), method, ok, err, c.method)
 		}
@@ -206,7 +206,7 @@ func TestItemWritesSinceSeesEveryItemWriteWithinTheLag(t *testing.T) {
 		{"PLZ", answered, false},
 	}
 	for _, c := range cases {
-		if got, err := store.ItemWritesSince(ctx, st.Queries, c.playlist, c.readAt); err != nil || got != c.want {
+		if got, err := store.ItemWritesSince(ctx, st.Reads, c.playlist, c.readAt); err != nil || got != c.want {
 			t.Errorf("ItemWritesSince(%s, read %s after sending) = %v, %v, want %v", c.playlist, c.readAt.Sub(sent), got, err, c.want)
 		}
 	}
