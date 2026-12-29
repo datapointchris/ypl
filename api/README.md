@@ -14,10 +14,16 @@ The server reads its settings from the environment, and refuses to start on one 
 is the channel's refresh token. All three are required. `YPL_YOUTUBE_COOKIE_KEY`, the base64 of 32
 random bytes (`openssl rand -base64 32`), is what the watch-history cookie jar is sealed under in
 the store. Without it the history routes answer 503, and a value that is not such a key stops the
-server. The server listens on `PORT`, 8080 when unset. It keeps its store at `YPL_DATABASE_PATH`, or at
-`ypl/api.db` under `$XDG_DATA_HOME` when that is unset. The image sets `YPL_DATABASE_PATH` to
-`/var/db/ypl/ypl.db`, in a directory for the host to mount, since a store inside the container goes
-with the container. It also sets `TZ` to UTC, the zone the log lines are written in.
+server. The server listens on `PORT`, 8080 when unset. The image sets `TZ` to UTC, the zone the log
+lines are written in.
+
+The store is a Postgres database. The server logs in as the database's app role, which reads and
+writes rows and changes no table. `POSTGRES_HOST`, `POSTGRES_USERNAME`, `POSTGRES_PASSWORD` and
+`POSTGRES_DB` name that login, and `POSTGRES_PORT` is 5432 when unset. The first connection waits up
+to a minute for the database to answer. The server refuses to start until the schema is at the
+version it was built with. `ypl-api migrate` brings it there, logged in as the database's owner
+through the same five variables, and exits once the schema is current. Times are stored to the
+second, in UTC.
 
 With `OTEL_EXPORTER_OTLP_ENDPOINT` set, the server exports a span for each API request over
 OTLP/HTTP, and the other standard `OTEL_*` variables configure the exporter. A request carrying a
@@ -26,13 +32,17 @@ onto the span. Each span is named by its route, such as `GET /api/v1/playlists/{
 the reference the path names and the caller's client id. `/health` and `/ready` are never traced.
 With the variable unset, the server installs no exporter.
 
-One server syncs a store at a time. Before it opens the database, the server takes an exclusive
-lock on `<YPL_DATABASE_PATH>.server.lock`, and holds it until it exits. A second server started on the
-same store binds its port and answers `/health`, and `/ready` answers 503 naming the server holding
-the lock. It holds every other request until the lock frees, then opens the store and answers them.
-A SIGTERM while it waits answers each held request 503 `shutting_down`. It waits a minute past the
-shutdown grace, then exits naming the holder. The lock is a `flock`, which keeps two servers apart
-only on one machine, so the store's disk is mounted by one machine at a time.
+One server syncs a store at a time. Before it opens the store, the server takes an advisory lock in
+the database, on a connection it keeps for the lock alone, and holds it until it exits. A second
+server started on the same database binds its port and answers `/health`, and `/ready` answers 503
+naming the server holding the lock. It holds every other request until the lock frees, then opens
+the store and answers them. A SIGTERM while it waits answers each held request 503
+`shutting_down`. It waits a minute past the shutdown grace, then exits naming the holder. The
+server checks the lock's connection every 10 seconds, and exits once it has gone, because the
+database has then let the lock go to whichever server asks next.
+
+Each write transaction takes a second advisory lock, so writes run one at a time, and a read
+transaction sees one snapshot of the store.
 
 The server edits playlists through the Data API as well. Creating, renaming or deleting a playlist,
 and inserting, moving or deleting an item, costs 50 units a request. A rename reads the playlist
