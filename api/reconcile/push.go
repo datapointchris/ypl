@@ -80,7 +80,7 @@ func (run *run) held(m merged) (bool, error) {
 	if !m.refusedWriteID.Valid {
 		return false, nil
 	}
-	refused, err := run.store.Queries.GetYouTubeWrite(run.ctx, m.refusedWriteID.Int64)
+	refused, err := run.store.Reads.GetYouTubeWrite(run.ctx, m.refusedWriteID.Int64)
 	if err != nil {
 		return false, fmt.Errorf("read the refused write %d to %s: %w", m.refusedWriteID.Int64, m.id, err)
 	}
@@ -108,11 +108,11 @@ func (run *run) allows(priority Priority, units int64) (bool, error) {
 	}
 	if run.perTick == 0 {
 		var err error
-		if run.perTick, err = store.ReadsPerTick(run.ctx, run.store.Queries); err != nil {
+		if run.perTick, err = store.ReadsPerTick(run.ctx, run.store.Reads); err != nil {
 			return false, err
 		}
 	}
-	return store.Admits(run.ctx, run.store.Queries, now, store.QuotaAsk{
+	return store.Admits(run.ctx, run.store.Reads, now, store.QuotaAsk{
 		Units: units, Unrecorded: unrecorded, Interval: run.interval, PerTick: run.perTick, Edit: priority == PriorityEdit,
 	})
 }

@@ -98,12 +98,12 @@ func (h *Handlers) replacePlaylistItems(w http.ResponseWriter, r *http.Request) 
 	// leaves nothing half-done and canceling costs nothing. It resolves as
 	// narrowly as they do, because it replaces an order rather than reading one.
 	ctx := r.Context()
-	id, err := resolvePlaylist(ctx, h.store.Queries, "playlist", ref, exactly)
+	id, err := resolvePlaylist(ctx, h.store.Reads, "playlist", ref, exactly)
 	if err != nil {
 		h.writeItemError(w, r, err, "playlist "+ref)
 		return
 	}
-	current, err := h.store.Queries.GetPlaylistState(ctx, id)
+	current, err := h.store.Reads.GetPlaylistState(ctx, id)
 	switch {
 	case err != nil:
 		h.writeItemError(w, r, err, "playlist "+ref)
@@ -133,7 +133,7 @@ func (h *Handlers) replacePlaylistItems(w http.ResponseWriter, r *http.Request) 
 	}
 
 	distinct := slices.Compact(slices.Sorted(slices.Values(body.VideoIDs)))
-	known, err := h.store.Queries.ListVideoAvailability(ctx, distinct)
+	known, err := h.store.Reads.ListVideoAvailability(ctx, distinct)
 	if err != nil {
 		h.writeInternalError(w, r, err)
 		return

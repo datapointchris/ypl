@@ -5,7 +5,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"embed"
 	"errors"
 	"fmt"
@@ -175,12 +174,24 @@ type BaseItem struct {
 }
 
 // Store is a database with its migrations applied and its lookups seeded.
+//
+// Writes go through one connection, so two writers never race on
+// busy_timeout and fail with SQLITE_BUSY under load. Reads go through a pool
+// of their own, so a read never waits behind a write transaction, and each of
+// its connections opens refusing writes.
 type Store struct {
-	db *sql.DB
+	writer *sql.DB
+	reader *sql.DB
 
-	// Queries runs against the connection pool, one statement at a time. Writes
-	// that have to land together go through InTx.
+	// Queries runs on the single writer connection, one statement at a time.
+	// Writes that have to land together go through InTx. It waits behind any
+	// transaction under way, so a plain read goes through Reads.
 	Queries *generated.Queries
+
+	// Reads runs on the read pool, one statement at a time, and fails any write
+	// with SQLITE_READONLY. Reads that have to see one state go through
+	// InReadTx.
+	Reads *generated.Queries
 }
 
 // Tx is one transaction's queries, with the writes that are only correct
@@ -231,30 +242,39 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// _txlock=immediate makes a write transaction take the write lock as it
 	// begins. One that reads before it writes otherwise holds a snapshot that a
 	// commit on another connection makes stale, and its first write then fails
-	// with SQLITE_BUSY without busy_timeout waiting. A read-only transaction
-	// begins deferred whatever this says.
-	db, err := sql.Open("sqlite", URI(path, "_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"))
+	// with SQLITE_BUSY without busy_timeout waiting.
+	writer, err := sql.Open("sqlite", URI(path, "_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"))
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	st := &Store{db: db, Queries: generated.New(db)}
+	writer.SetMaxOpenConns(1)
 	unlock, err := lockMigrations(path)
 	if err != nil {
-		_ = db.Close()
+		_ = writer.Close()
 		return nil, err
 	}
-	err = migrate(ctx, db)
+	err = migrate(ctx, writer)
 	unlock()
 	if err != nil {
-		_ = db.Close()
+		_ = writer.Close()
 		return nil, err
 	}
+	// The read pool opens once the writer has made the file and set WAL, which
+	// the file keeps. query_only refuses every write on each of its
+	// connections. A read transaction begins deferred, so it takes no
+	// _txlock.
+	reader, err := sql.Open("sqlite", URI(path, "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=query_only(1)"))
+	if err != nil {
+		_ = writer.Close()
+		return nil, fmt.Errorf("open %s for reading: %w", path, err)
+	}
+	st := &Store{writer: writer, reader: reader, Queries: generated.New(writer), Reads: generated.New(reader)}
 	if err := st.seed(ctx); err != nil {
-		_ = db.Close()
+		_ = st.Close()
 		return nil, err
 	}
 	if err := st.Rederive(ctx); err != nil {
-		_ = db.Close()
+		_ = st.Close()
 		return nil, err
 	}
 	return st, nil
@@ -302,15 +322,16 @@ func (s *Store) Rederive(ctx context.Context) error {
 	})
 }
 
-// Close closes the connection pool.
+// Close closes the writer and the read pool.
 func (s *Store) Close() error {
-	return s.db.Close()
+	return errors.Join(s.writer.Close(), s.reader.Close())
 }
 
-// InTx runs fn inside one transaction, committing when fn returns nil and
-// rolling back otherwise.
+// InTx runs fn inside one transaction on the writer, committing when fn
+// returns nil and rolling back otherwise. The transaction holds the only write
+// connection, so fn writes through tx and never through Queries.
 func (s *Store) InTx(ctx context.Context, fn func(*Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
@@ -329,35 +350,15 @@ func (s *Store) InTx(ctx context.Context, fn func(*Tx) error) error {
 // read, whatever commits on another connection meanwhile, and a write fn makes
 // fails with SQLITE_READONLY.
 //
-// The driver does not enforce a read-only transaction, so the connection is set
-// query_only for the transaction and reset before it returns to the pool. A
-// connection whose reset fails is closed rather than returned.
+// The driver does not enforce a read-only transaction, so the refusal comes
+// from the read pool, whose every connection opens query_only.
 func (s *Store) InReadTx(ctx context.Context, fn func(*generated.Queries) error) error {
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
-		return fmt.Errorf("take a connection: %w", err)
-	}
-	defer release(conn)
-	if _, err := conn.ExecContext(ctx, "PRAGMA query_only = ON"); err != nil {
-		return fmt.Errorf("make the connection read-only: %w", err)
-	}
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return fmt.Errorf("begin read transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	return fn(s.Queries.WithTx(tx))
-}
-
-// release returns conn to the pool with writes allowed again, or closes it when
-// they cannot be.
-func release(conn *sql.Conn) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := conn.ExecContext(ctx, "PRAGMA query_only = OFF"); err != nil {
-		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-	}
-	_ = conn.Close()
+	return fn(s.Reads.WithTx(tx))
 }
 
 // ReplaceTracks sets a video's tracklist to tracks, removing every track it

@@ -89,7 +89,7 @@ func entries(t *testing.T, st *Store, playlist string) []Entry {
 func count(t *testing.T, st *Store, table string) int {
 	t.Helper()
 	var n int
-	if err := st.db.QueryRowContext(context.Background(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
+	if err := st.writer.QueryRowContext(context.Background(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
 		t.Fatalf("count %s: %v", table, err)
 	}
 	return n

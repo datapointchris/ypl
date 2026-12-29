@@ -102,7 +102,7 @@ func run(ctx context.Context, args []string, stdout, usage io.Writer) error {
 // clear. The listing is read before the clearing, so what a clearing run prints
 // is what it put back.
 func reset(ctx context.Context, st *store.Store, clear bool, stdout io.Writer) error {
-	rows, err := st.Queries.ListEnrichFailuresHeld(ctx)
+	rows, err := st.Reads.ListEnrichFailuresHeld(ctx)
 	if err != nil {
 		return fmt.Errorf("list the videos enrichment has stopped reading: %w", err)
 	}

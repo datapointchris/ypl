@@ -190,7 +190,7 @@ func (e *Enricher) Run(ctx context.Context) error {
 // sinceLatestRead is how long to wait before the first read: a pace past the
 // start of the latest read the store records, or none when it records none.
 func (e *Enricher) sinceLatestRead(ctx context.Context) (time.Duration, error) {
-	started, err := e.store.Queries.LatestVideoReadStarted(ctx)
+	started, err := e.store.Reads.LatestVideoReadStarted(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("read when the latest read of a video began: %w", err)
 	}
@@ -218,7 +218,7 @@ func (e *Enricher) step(ctx context.Context) time.Duration {
 		return pause.Until.Sub(now)
 	}
 	e.tally.setPaused(false)
-	ids, err := e.store.Queries.ListVideosToEnrich(ctx, generated.ListVideosToEnrichParams{
+	ids, err := e.store.Reads.ListVideosToEnrich(ctx, generated.ListVideosToEnrichParams{
 		Now:       sql.NullString{String: store.Timestamp(now), Valid: true},
 		MaxVideos: 1,
 	})

@@ -86,7 +86,7 @@ func recordContext(r *http.Request) (context.Context, context.CancelFunc) {
 func (h *Handlers) playlistWritten(w http.ResponseWriter, r *http.Request, ref string) (string, bool) {
 	ctx, cancel := recordContext(r)
 	defer cancel()
-	id, err := resolvePlaylist(ctx, h.store.Queries, "playlist", ref, exactly)
+	id, err := resolvePlaylist(ctx, h.store.Reads, "playlist", ref, exactly)
 	if err != nil {
 		h.writeItemError(w, r, err, "playlist "+ref)
 		return "", false
@@ -222,7 +222,7 @@ func (h *Handlers) updatePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := recordContext(r)
 	defer cancel()
-	summary, err := h.store.Queries.GetPlaylistSummary(ctx, id)
+	summary, err := h.store.Reads.GetPlaylistSummary(ctx, id)
 	if err != nil {
 		h.writeItemError(w, r, err, "playlist "+id)
 		return
@@ -245,7 +245,7 @@ func (h *Handlers) updatePlaylist(w http.ResponseWriter, r *http.Request) {
 // answered 404. ok is false once it has answered.
 func (h *Handlers) currentDetails(w http.ResponseWriter, r *http.Request, id string) (youtube.PlaylistDetails, bool) {
 	ctx, cancel := recordContext(r)
-	stored, err := h.store.Queries.GetPlaylist(ctx, id)
+	stored, err := h.store.Reads.GetPlaylist(ctx, id)
 	cancel()
 	if err != nil {
 		h.writeItemError(w, r, err, "playlist "+id)
@@ -269,7 +269,7 @@ func (h *Handlers) currentDetails(w http.ResponseWriter, r *http.Request, id str
 
 	ctx, cancel = recordContext(r)
 	defer cancel()
-	_, written, err := store.WriteNewerThanRead(ctx, h.store.Queries, id, readAt)
+	_, written, err := store.WriteNewerThanRead(ctx, h.store.Reads, id, readAt)
 	switch {
 	case err != nil:
 		h.writeInternalError(w, r, err)
@@ -301,7 +301,7 @@ func (h *Handlers) deletePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	ctx, cancel := recordContext(r)
-	_, err := h.store.Queries.GetPlaylist(ctx, id)
+	_, err := h.store.Reads.GetPlaylist(ctx, id)
 	cancel()
 	if err != nil {
 		h.writeItemError(w, r, err, "playlist "+ref)

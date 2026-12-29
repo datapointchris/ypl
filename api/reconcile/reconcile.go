@@ -294,7 +294,7 @@ func (run *run) reading() (context.Context, context.CancelFunc) {
 }
 
 func (run *run) execute(jobs []Job) {
-	refused, err := run.store.Queries.CountQuotaSpentRuns(run.ctx, run.date)
+	refused, err := run.store.Reads.CountQuotaSpentRuns(run.ctx, run.date)
 	if err != nil {
 		run.ended = err
 		return
@@ -363,7 +363,7 @@ func (run *run) probe(full bool, q *queue) error {
 	if err := run.deleteUnlisted(listed); err != nil {
 		return err
 	}
-	reads, err := run.store.Queries.ListPlaylistReads(run.ctx)
+	reads, err := run.store.Reads.ListPlaylistReads(run.ctx)
 	if err != nil {
 		return err
 	}
@@ -469,7 +469,7 @@ const lengthsPerPass = 1000
 // the pass rather than its end, unless it is the day's quota or the pass itself
 // was stopped.
 func (run *run) lengths() error {
-	stored, err := run.store.Queries.ListVideosWithoutLength(run.ctx, lengthsPerPass)
+	stored, err := run.store.Reads.ListVideosWithoutLength(run.ctx, lengthsPerPass)
 	if err != nil || len(stored) == 0 {
 		return err
 	}
@@ -508,7 +508,7 @@ func (run *run) lengths() error {
 // its id finds gone. A listing is not a snapshot, so a playlist absent from one
 // is not known to be gone until that read says so.
 func (run *run) deleteUnlisted(listed []youtube.Playlist) error {
-	stored, err := run.store.Queries.ListPlaylistIDs(run.ctx)
+	stored, err := run.store.Reads.ListPlaylistIDs(run.ctx)
 	if err != nil {
 		return err
 	}
@@ -605,7 +605,7 @@ const (
 func (run *run) mergePlaylist(id string) (merged, merge.Result, mergeOutcome, error) {
 	listing, isListed := run.listed[id]
 	if !isListed {
-		_, err := run.store.Queries.GetPlaylistState(run.ctx, id)
+		_, err := run.store.Reads.GetPlaylistState(run.ctx, id)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			// The API deleted the playlist after it was queued.
@@ -638,13 +638,13 @@ func (run *run) mergePlaylist(id string) (merged, merge.Result, mergeOutcome, er
 		read[i] = merge.Item{ID: string(item.ID), VideoID: string(item.VideoID)}
 	}
 
-	deferred, err := store.ItemWritesSince(run.ctx, run.store.Queries, id, readAt)
+	deferred, err := store.ItemWritesSince(run.ctx, run.store.Reads, id, readAt)
 	if err != nil {
 		return merged{}, merge.Result{}, mergeSkipped, err
 	}
 	var base []store.BaseItem
 	if !deferred {
-		base, err = store.Base(run.ctx, run.store.Queries, id)
+		base, err = store.Base(run.ctx, run.store.Reads, id)
 		if err != nil {
 			return merged{}, merge.Result{}, mergeSkipped, err
 		}

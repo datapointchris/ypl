@@ -28,7 +28,7 @@ func open(t *testing.T) (*Store, string) {
 func countSources(t *testing.T, st *Store) int {
 	t.Helper()
 	var n int
-	if err := st.db.QueryRowContext(context.Background(), "SELECT count(*) FROM track_sources").Scan(&n); err != nil {
+	if err := st.writer.QueryRowContext(context.Background(), "SELECT count(*) FROM track_sources").Scan(&n); err != nil {
 		t.Fatalf("count track sources: %v", err)
 	}
 	return n
@@ -132,8 +132,8 @@ func TestReopeningAnExistingDatabaseChangesNothing(t *testing.T) {
 }
 
 // Pragmas set with a statement reach one pooled connection, so the check holds
-// several open at once.
-func TestEveryPooledConnectionEnforcesForeignKeysInWALMode(t *testing.T) {
+// several read connections open at once beside the one writer.
+func TestEveryConnectionEnforcesForeignKeysInWALModeAndEveryReadOneRefusesWrites(t *testing.T) {
 	ctx := context.Background()
 	st, _ := open(t)
 
@@ -143,23 +143,30 @@ func TestEveryPooledConnectionEnforcesForeignKeysInWALMode(t *testing.T) {
 			_ = conn.Close()
 		}
 	}()
-	for range 4 {
-		conn, err := st.db.Conn(ctx)
+	for i := range 5 {
+		pool, wantQueryOnly := st.reader, 1
+		if i == 0 {
+			pool, wantQueryOnly = st.writer, 0
+		}
+		conn, err := pool.Conn(ctx)
 		if err != nil {
 			t.Fatalf("conn: %v", err)
 		}
 		conns = append(conns, conn)
 
-		var foreignKeys int
+		var foreignKeys, queryOnly int
 		if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
 			t.Fatalf("foreign_keys: %v", err)
+		}
+		if err := conn.QueryRowContext(ctx, "PRAGMA query_only").Scan(&queryOnly); err != nil {
+			t.Fatalf("query_only: %v", err)
 		}
 		var journal string
 		if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
 			t.Fatalf("journal_mode: %v", err)
 		}
-		if foreignKeys != 1 || journal != "wal" {
-			t.Fatalf("connection %d: foreign_keys=%d journal_mode=%s, want 1 and wal", len(conns), foreignKeys, journal)
+		if foreignKeys != 1 || journal != "wal" || queryOnly != wantQueryOnly {
+			t.Fatalf("connection %d: foreign_keys=%d journal_mode=%s query_only=%d, want 1, wal and %d", i, foreignKeys, journal, queryOnly, wantQueryOnly)
 		}
 	}
 }
@@ -174,7 +181,7 @@ func TestATrackNamingAnUnknownVideoIsRefused(t *testing.T) {
 
 func TestUnavailabilityIsABoolean(t *testing.T) {
 	st, _ := open(t)
-	_, err := st.db.ExecContext(context.Background(),
+	_, err := st.writer.ExecContext(context.Background(),
 		"INSERT INTO videos (video_id, title, channel_title, is_unavailable) VALUES ('v1', 't', 'c', 2)")
 	if err == nil {
 		t.Fatal("stored is_unavailable = 2")
@@ -308,12 +315,9 @@ func sqliteCode(err error) int {
 	return se.Code() & 0xff
 }
 
-// With one connection in the pool, the write after the read transaction runs
-// on the connection the transaction used.
-func TestAReadTransactionRefusesAWriteAndLeavesItsConnectionWritable(t *testing.T) {
+func TestAReadTransactionRefusesAWrite(t *testing.T) {
 	ctx := context.Background()
 	st, _ := open(t)
-	st.db.SetMaxOpenConns(1)
 
 	err := st.InReadTx(ctx, func(q *generated.Queries) error {
 		return q.SeedVideo(ctx, video("v1"))
@@ -321,11 +325,8 @@ func TestAReadTransactionRefusesAWriteAndLeavesItsConnectionWritable(t *testing.
 	if sqliteCode(err) != sqlite3.SQLITE_READONLY {
 		t.Fatalf("a write inside a read transaction = %v, want SQLITE_READONLY", err)
 	}
-	if err := st.Queries.SeedVideo(ctx, video("v2")); err != nil {
-		t.Fatalf("a write after the read transaction: %v", err)
-	}
-	if n := countVideos(t, st); n != 1 {
-		t.Fatalf("videos = %d, want only the write made after the read transaction", n)
+	if n := countVideos(t, st); n != 0 {
+		t.Fatalf("videos = %d, want none from the refused write", n)
 	}
 }
 
@@ -360,7 +361,7 @@ func TestPlaysTakeHandlesPastEveryDeletedOneAndARepeatTakesNone(t *testing.T) {
 	remove("p3")
 	insert("p4")
 	remove("p4")
-	if _, err := st.db.ExecContext(ctx,
+	if _, err := st.writer.ExecContext(ctx,
 		`INSERT INTO plays (play_id, handle, video_id, played_ts) SELECT 'p5', max(handle) + 1, 'v1', '2026-09-01T10:00:00Z' FROM plays`); err != nil {
 		t.Fatalf("insert p5 as an older binary numbers it: %v", err)
 	}
