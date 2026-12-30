@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/datapointchris/ypl/api/store"
 	"github.com/datapointchris/ypl/api/store/generated"
+	"github.com/datapointchris/ypl/api/store/storetest"
 	"github.com/datapointchris/ypl/api/tracklist"
 	"github.com/datapointchris/ypl/api/ytdlp"
 )
@@ -78,11 +78,7 @@ var testLimits = Limits{Pace: 10 * time.Second}
 func newFixture(t *testing.T, videos ...string) *fixture {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "api.db"))
-	if err != nil {
-		t.Fatalf("open the store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	f := &fixture{st: st, reader: &fakeReader{answers: map[string]error{}, videos: map[string]ytdlp.Video{}}, clock: start}
 	f.reader.now = func() time.Time { return f.clock }
 	f.e = New(st, f.reader, testLimits, NewTally())
@@ -91,7 +87,7 @@ func newFixture(t *testing.T, videos ...string) *fixture {
 		f.waited = append(f.waited, d)
 		return f.waitErr
 	}
-	err = st.InTx(ctx, func(tx *store.Tx) error {
+	err := st.InTx(ctx, func(tx *store.Tx) error {
 		for _, playlist := range []string{"PLA", "PLB"} {
 			if err := tx.UpsertPlaylist(ctx, generated.UpsertPlaylistParams{PlaylistID: playlist, Title: playlist, Privacy: "private"}); err != nil {
 				return err
@@ -138,7 +134,7 @@ func listing(from string) string {
 // failure is the video's recorded failure, and false when it has none.
 func (f *fixture) failure(t *testing.T, video string) (generated.EnrichFailure, bool) {
 	t.Helper()
-	failure, err := f.st.Queries.GetEnrichFailure(context.Background(), video)
+	failure, err := f.st.Reads.GetEnrichFailure(context.Background(), video)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return failure, false
@@ -181,8 +177,8 @@ func TestAReadStoresWhatItReportsAndItsTracklist(t *testing.T) {
 		t.Fatalf("report %+v, want 7 reads enriching 7 videos with 21 tracks", report)
 	}
 	ctx := context.Background()
-	video, err := f.st.Queries.GetVideo(ctx, "vchapters")
-	if err != nil || video.DurationSeconds.Int64 != 754 || video.UploadDate.String != "2023-01-11" || video.EnrichedTs.String != store.Timestamp(start) || video.Title != "Video vchapters" {
+	video, err := f.st.Reads.GetVideo(ctx, "vchapters")
+	if err != nil || video.DurationSeconds.Int64 != 754 || video.UploadDate.String != "2023-01-11" || !video.EnrichedTs.Time.Equal(start) || video.Title != "Video vchapters" {
 		t.Fatalf("vchapters = %+v, %v, want its duration, upload date and enriched time stored and its title kept", video, err)
 	}
 	for id, want := range map[string]struct {
@@ -194,30 +190,30 @@ func TestAReadStoresWhatItReportsAndItsTracklist(t *testing.T) {
 		"vcomment":     {3, tracklist.SourceComment},
 		"vnone":        {0, ""},
 	} {
-		tracks, err := f.st.Queries.ListTracks(ctx, id)
+		tracks, err := f.st.Reads.ListTracks(ctx, id)
 		if err != nil || len(tracks) != want.tracks || want.tracks > 0 && tracklist.Source(tracks[0].Source) != want.source {
 			t.Errorf("tracks of %s = %+v, %v, want %d from %s", id, tracks, err, want.tracks, want.source)
 		}
-		if video, err := f.st.Queries.GetVideo(ctx, id); err != nil || !video.EnrichedTs.Valid || !video.Description.Valid {
+		if video, err := f.st.Reads.GetVideo(ctx, id); err != nil || !video.EnrichedTs.Valid || !video.Description.Valid {
 			t.Errorf("%s = %+v, %v, want it enriched with its description", id, video, err)
 		}
 	}
-	chapters, _ := f.st.Queries.ListTracks(ctx, "vchapters")
+	chapters, _ := f.st.Reads.ListTracks(ctx, "vchapters")
 	if intro := chapters[0]; intro.Artist.Valid || intro.Title != "Intro" || intro.EndSeconds != (sql.NullInt64{Int64: 251, Valid: true}) {
 		t.Errorf("vchapters' first track = %+v, want Intro with no artist ending at 251", intro)
 	}
-	described, _ := f.st.Queries.ListTracks(ctx, "vdescription")
+	described, _ := f.st.Reads.ListTracks(ctx, "vdescription")
 	if last := described[len(described)-1]; last.EndSeconds.Valid || last.Artist.String != "Description" || last.StartSeconds.Int64 != 540 {
 		t.Errorf("vdescription's last track = %+v, want Description's at 540 with no end", last)
 	}
-	if oriented, err := f.st.Queries.ListTracks(ctx, "vtitlefirst"); err != nil || len(oriented) != 4 || oriented[0].Artist.String != "Wax" || oriented[0].Title != "One" {
+	if oriented, err := f.st.Reads.ListTracks(ctx, "vtitlefirst"); err != nil || len(oriented) != 4 || oriented[0].Artist.String != "Wax" || oriented[0].Title != "One" {
 		t.Errorf("tracks of vtitlefirst = %+v, %v, want Wax's One first, read artist first", oriented, err)
 	}
 	if again := f.run(t); again.Reads != 0 {
 		t.Fatalf("the next run read %d videos, want none", again.Reads)
 	}
 	failure, failed := f.failure(t, "vnone")
-	if !failed || failure.Attempts != 1 || failure.RetryTs.String != store.Timestamp(start.Add(firstRetry)) {
+	if !failed || failure.Attempts != 1 || !failure.RetryTs.Time.Equal(start.Add(firstRetry)) {
 		t.Fatalf("mark on vnone = %+v, %v, want one attempt read again in %v, since a tracklist may be posted later", failure, failed, firstRetry)
 	}
 }
@@ -250,11 +246,11 @@ func TestAReadThatFindsNoTracklistKeepsTheTracksAVideoHolds(t *testing.T) {
 	if err != nil || stored != 0 {
 		t.Fatalf("storeVideo = %d, %v, want no track stored", stored, err)
 	}
-	tracks, err := f.st.Queries.ListTracks(ctx, "vheld")
+	tracks, err := f.st.Reads.ListTracks(ctx, "vheld")
 	if err != nil || len(tracks) != 1 || tracks[0].Title != "Read before" {
 		t.Fatalf("tracks of vheld = %+v, %v, want the one it held kept", tracks, err)
 	}
-	if video, err := f.st.Queries.GetVideo(ctx, "vheld"); err != nil || video.DurationSeconds.Int64 != 3600 {
+	if video, err := f.st.Reads.GetVideo(ctx, "vheld"); err != nil || video.DurationSeconds.Int64 != 3600 {
 		t.Fatalf("vheld after a read reporting no length = %+v, %v, want its hour kept", video, err)
 	}
 }
@@ -317,7 +313,7 @@ func TestAVideoClosedToReadingIsNeverReadAgainAndFailsNothing(t *testing.T) {
 		t.Fatalf("report %+v, want va read and found unreadable with no failure", report)
 	}
 	failure, failed := f.failure(t, "va")
-	if !failed || failure.RetryTs.Valid || failure.Attempts != 1 || failure.AttemptedTs != store.Timestamp(start) {
+	if !failed || failure.RetryTs.Valid || failure.Attempts != 1 || !failure.AttemptedTs.Equal(start) {
 		t.Fatalf("failure of va = %+v, %v, want one attempt held back for good", failure, failed)
 	}
 	f.clock = start.Add(365 * 24 * time.Hour)
@@ -337,7 +333,7 @@ func TestAFailedReadWaitsLongerEachTime(t *testing.T) {
 		t.Fatalf("report %+v, want va's failure", report)
 	}
 	failure, _ := f.failure(t, "va")
-	if failure.Attempts != 1 || failure.RetryTs.String != store.Timestamp(start.Add(6*time.Hour)) || failure.Reason != cause.Error() {
+	if failure.Attempts != 1 || !failure.RetryTs.Time.Equal(start.Add(6*time.Hour)) || failure.Reason != cause.Error() {
 		t.Fatalf("failure of va = %+v, want one attempt retried 6 hours on with its reason", failure)
 	}
 	f.clock = start.Add(6*time.Hour - time.Second)
@@ -346,7 +342,7 @@ func TestAFailedReadWaitsLongerEachTime(t *testing.T) {
 	}
 	f.clock = start.Add(6 * time.Hour)
 	f.run(t)
-	if failure, _ := f.failure(t, "va"); failure.Attempts != 2 || failure.RetryTs.String != store.Timestamp(f.clock.Add(12*time.Hour)) {
+	if failure, _ := f.failure(t, "va"); failure.Attempts != 2 || !failure.RetryTs.Time.Equal(f.clock.Add(12*time.Hour)) {
 		t.Fatalf("failure of va = %+v, want two attempts retried 12 hours on", failure)
 	}
 	delete(f.reader.answers, "va")
@@ -391,7 +387,7 @@ func TestAVideoStopsBeingReadAfterEnoughAttemptsAndCanBePutBack(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	held, err := f.st.Queries.ListEnrichFailuresHeld(ctx)
+	held, err := f.st.Reads.ListEnrichFailuresHeld(ctx)
 	if err != nil || len(held) != 1 || held[0].VideoID != "va" {
 		t.Fatalf("held = %+v, %v, want va", held, err)
 	}

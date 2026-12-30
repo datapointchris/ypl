@@ -28,11 +28,11 @@ func TestARunStoresEveryPlaylistAsYouTubeHoldsIt(t *testing.T) {
 	if videos != "abc" || !slices.Equal(ids, f.itemIDs("PLA")) {
 		t.Fatalf("PLA holds %q with ids %v, want abc with YouTube's ids %v", videos, ids, f.itemIDs("PLA"))
 	}
-	playlist, err := st.Queries.GetPlaylist(context.Background(), "PLA")
+	playlist, err := st.Reads.GetPlaylist(context.Background(), "PLA")
 	if err != nil || playlist.Title != "Playlist PLA" || playlist.Privacy != "private" {
 		t.Fatalf("playlist %+v, %v, want it stored as YouTube reports it", playlist, err)
 	}
-	video, err := st.Queries.GetVideo(context.Background(), "d")
+	video, err := st.Reads.GetVideo(context.Background(), "d")
 	if err != nil || video.Title != "Video d" || !video.DurationSeconds.Valid || video.DurationSeconds.Int64 != 60*60 {
 		t.Fatalf("video d = %+v, %v, want it stored with its title and the hour the Data API reports", video, err)
 	}
@@ -85,7 +85,7 @@ func TestAPlaylistTheChannelNoLongerListsIsDeletedHere(t *testing.T) {
 	f.deletePlaylist("PLB")
 
 	report := mustRun(t, context.Background(), r, store.OutcomeOK)
-	ids, err := st.Queries.ListPlaylistIDs(context.Background())
+	ids, err := st.Reads.ListPlaylistIDs(context.Background())
 	if err != nil || !slices.Equal(ids, []string{"PLA"}) || report.PlaylistsDeleted != 1 {
 		t.Fatalf("stored playlists %v, %v with report %+v, want PLA alone and one deleted", ids, err, report)
 	}
@@ -98,7 +98,7 @@ func TestAPlaylistDeletedBetweenTheListAndItsReadIsDeletedHere(t *testing.T) {
 	f.itemsErrors["PLB"] = fmt.Errorf("list items of playlist PLB: %w", youtube.ErrPlaylistNotFound)
 
 	report := mustRun(t, context.Background(), r, store.OutcomeOK)
-	if _, err := st.Queries.GetPlaylist(context.Background(), "PLB"); !errors.Is(err, sql.ErrNoRows) || report.PlaylistsDeleted != 1 {
+	if _, err := st.Reads.GetPlaylist(context.Background(), "PLB"); !errors.Is(err, sql.ErrNoRows) || report.PlaylistsDeleted != 1 {
 		t.Fatalf("PLB lookup = %v with report %+v, want it deleted", err, report)
 	}
 }
@@ -122,11 +122,11 @@ func TestAFailedReadCostsTheRunOnlyWhatItWasFor(t *testing.T) {
 	if videos, _ := stored(t, st, "PLB"); videos != "de" {
 		t.Fatalf("PLB holds %q, want de", videos)
 	}
-	failures, err := st.Queries.ListSyncFailures(context.Background(), report.RunID)
+	failures, err := st.Reads.ListSyncFailures(context.Background(), report.RunID)
 	if err != nil || len(failures) != 2 || failures[0].PlaylistID.String != "PLA" || failures[1].PlaylistID.Valid {
 		t.Fatalf("recorded failures %+v, %v, want one against PLA and one of the lengths read", failures, err)
 	}
-	if video, err := st.Queries.GetVideo(context.Background(), "e"); err != nil || video.DurationSeconds.Valid {
+	if video, err := st.Reads.GetVideo(context.Background(), "e"); err != nil || video.DurationSeconds.Valid {
 		t.Fatalf("video e = %+v, %v, want it stored without a length", video, err)
 	}
 }
@@ -137,7 +137,7 @@ func TestAFailedListingIsAFailedRun(t *testing.T) {
 	f.playlistsError = errors.New("connection reset")
 
 	report := mustRun(t, context.Background(), r, store.OutcomeFailed)
-	failures, err := st.Queries.ListSyncFailures(context.Background(), report.RunID)
+	failures, err := st.Reads.ListSyncFailures(context.Background(), report.RunID)
 	if err != nil || len(failures) != 1 || failures[0].PlaylistID.Valid {
 		t.Fatalf("recorded failures %+v, %v, want one naming no playlist", failures, err)
 	}
@@ -193,7 +193,7 @@ func TestACanceledRunLeavesEachPlaylistWhole(t *testing.T) {
 	if videos, _ := stored(t, st, "PLB"); videos != "d" {
 		t.Fatalf("PLB holds %q, want d kept", videos)
 	}
-	run, err := st.Queries.GetSyncRun(context.Background(), report.RunID)
+	run, err := st.Reads.GetSyncRun(context.Background(), report.RunID)
 	if err != nil || run.Outcome != store.OutcomeCanceled {
 		t.Fatalf("recorded run %+v, %v, want it canceled", run, err)
 	}
@@ -204,7 +204,7 @@ func TestACanceledRunLeavesEachPlaylistWhole(t *testing.T) {
 	ctx, cancel = context.WithCancel(context.Background())
 	f.beforeVideos = cancel
 	report = mustRun(t, ctx, r, store.OutcomeCanceled)
-	if failures, err := st.Queries.ListSyncFailures(context.Background(), report.RunID); err != nil || len(failures) != 0 {
+	if failures, err := st.Reads.ListSyncFailures(context.Background(), report.RunID); err != nil || len(failures) != 0 {
 		t.Fatalf("recorded failures %+v, %v, want none for a canceled read of lengths", failures, err)
 	}
 }
@@ -215,7 +215,9 @@ func TestACanceledRunLeavesEachPlaylistWhole(t *testing.T) {
 func TestARunRecordsItsOwnRequestsAndUnitsAgainstThePacificDate(t *testing.T) {
 	f := newFakeChannel(map[youtube.PlaylistID]string{"PLA": "abc", "PLB": "d"})
 	r, st, c := newRunner(t, f)
-	if err := st.Queries.SeedVideo(context.Background(), generated.SeedVideoParams{VideoID: "z", Title: "Held by no playlist"}); err != nil {
+	if err := st.InTx(context.Background(), func(tx *store.Tx) error {
+		return tx.SeedVideo(context.Background(), generated.SeedVideoParams{VideoID: "z", Title: "Held by no playlist"})
+	}); err != nil {
 		t.Fatal(err)
 	}
 	mustRun(t, context.Background(), r, store.OutcomeOK)
@@ -224,7 +226,7 @@ func TestARunRecordsItsOwnRequestsAndUnitsAgainstThePacificDate(t *testing.T) {
 	requests, units := f.requests, f.units
 
 	report := mustRun(t, context.Background(), r, store.OutcomeOK)
-	run, err := st.Queries.GetSyncRun(context.Background(), report.RunID)
+	run, err := st.Reads.GetSyncRun(context.Background(), report.RunID)
 	if err != nil {
 		t.Fatalf("get run: %v", err)
 	}
@@ -259,7 +261,7 @@ func TestTheWorkerRunsAtOnceAndThenAfterEachInterval(t *testing.T) {
 	}
 	var outcomes []string
 	for id := int64(1); id <= 3; id++ {
-		run, err := st.Queries.GetSyncRun(context.Background(), id)
+		run, err := st.Reads.GetSyncRun(context.Background(), id)
 		if err != nil {
 			t.Fatalf("run %d: %v", id, err)
 		}

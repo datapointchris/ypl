@@ -225,7 +225,7 @@ func TestAnEditRacedByAnIdenticalEditIsRefused(t *testing.T) {
 	f.youtube.beforeVideos = func() {
 		f.youtube.beforeVideos = nil
 		stored := generated.UpsertAvailableVideoParams{VideoID: "newvid", Title: "New", ChannelTitle: "Six"}
-		if err := f.st.Queries.UpsertAvailableVideo(context.Background(), stored); err != nil {
+		if err := f.st.InTx(context.Background(), func(tx *store.Tx) error { return tx.UpsertAvailableVideo(context.Background(), stored) }); err != nil {
 			t.Errorf("store newvid: %v", err)
 		}
 		decode[wireOrder](t, f.editItems("PLA", []string{"newvid", "a"}, before), http.StatusOK)
@@ -241,7 +241,7 @@ func TestAStoreFailureStoringAnEditIsAnInternalError(t *testing.T) {
 	f.withLibrary(t)
 	before := f.etag(t, "PLA")
 	f.youtube.videos["newvid"] = youtube.Video{ID: "newvid", Title: "New", ChannelTitle: "Six", Privacy: "public"}
-	f.youtube.beforeVideos = func() { _ = f.st.Close() }
+	f.youtube.beforeVideos = func() { f.st.Close() }
 
 	refused(t, f.editItems("PLA", []string{"newvid", "a"}, before), http.StatusInternalServerError, wire.CodeInternal)
 	if cause := closedStoreCause(t, f.st); !strings.Contains(f.logs.String(), cause) {
@@ -341,16 +341,16 @@ func TestAnEditOfTheOrderTriesPositionsAgain(t *testing.T) {
 	f.withLibrary(t)
 	ctx := context.Background()
 	automatic := generated.SetPlaylistSortParams{PlaylistID: "PLA", Sort: store.SortAutomatic}
-	if err := f.st.Queries.SetPlaylistSort(ctx, automatic); err != nil {
+	if err := f.st.InTx(ctx, func(tx *store.Tx) error { return tx.SetPlaylistSort(ctx, automatic) }); err != nil {
 		t.Fatal(err)
 	}
 
 	decode[wireOrder](t, f.editItems("PLA", []string{"a", "b", "u"}, f.etag(t, "PLA")), http.StatusOK)
-	if state, err := f.st.Queries.GetPlaylistState(ctx, "PLA"); err != nil || state.Sort != store.SortAutomatic {
+	if state, err := f.st.Reads.GetPlaylistState(ctx, "PLA"); err != nil || state.Sort != store.SortAutomatic {
 		t.Fatalf("after an edit changing nothing the state is %+v, %v, want it still automatic", state, err)
 	}
 	decode[wireOrder](t, f.editItems("PLA", []string{"b", "a", "u"}, f.etag(t, "PLA")), http.StatusOK)
-	if state, err := f.st.Queries.GetPlaylistState(ctx, "PLA"); err != nil || state.Sort != store.SortManual {
+	if state, err := f.st.Reads.GetPlaylistState(ctx, "PLA"); err != nil || state.Sort != store.SortManual {
 		t.Fatalf("after an edit changing the order the state is %+v, %v, want it manual", state, err)
 	}
 }

@@ -68,7 +68,7 @@ func (f *fixture) withPlays(t *testing.T) {
 
 func (f *fixture) countPlays(t *testing.T) int64 {
 	t.Helper()
-	counts, err := f.st.Queries.CountLibrary(context.Background())
+	counts, err := f.st.Reads.CountLibrary(context.Background())
 	if err != nil {
 		t.Fatalf("count plays: %v", err)
 	}
@@ -381,13 +381,4 @@ func TestSuggestionsFromAPlaylistComeOnlyFromItsAvailableVideos(t *testing.T) {
 func TestSuggestionsFromAPlaylistTheStoreDoesNotHoldAreRefused(t *testing.T) {
 	f := newFixture(t)
 	refused(t, f.get("/api/v1/suggestions?playlist=PLZ"), http.StatusBadRequest, wire.CodeUnknownReference)
-}
-
-func TestAnAggregateOfAnotherTypeIsRefused(t *testing.T) {
-	if _, err := textOrNull(int64(5)); err == nil {
-		t.Fatal("textOrNull accepted an integer")
-	}
-	if got, err := textOrNull(nil); got != nil || err != nil {
-		t.Fatalf("textOrNull(nil) = %v, %v", got, err)
-	}
 }

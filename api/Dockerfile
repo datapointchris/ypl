@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 
-# The ypl server, and the command that puts videos enrichment stopped reading
-# back in its queue. Migrations are embedded in the binaries, so the runtime
-# stage holds those two, yt-dlp, deno, ffmpeg, and nothing else this repo
-# produces.
+# The ypl server, whose `ypl-api migrate` applies the database's migrations,
+# and the command that puts videos enrichment stopped reading back in its
+# queue. Migrations are embedded in the binaries, so the runtime stage holds
+# those two, yt-dlp, deno, ffmpeg, and nothing else this repo produces.
 
 # The tag names the Go release go.mod declares, which is the one CI tests.
 # This image sets GOTOOLCHAIN=local and ignores go.mod's toolchain line, so
@@ -13,8 +13,8 @@ WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-# The release names the image's sha- tag, which GET /api/v1/version answers.
-# A build that names none reports dev.
+# The release names the image's sha- tag. GET /api/v1/version answers that tag
+# where no release's manifests run the image. A build that names none reports dev.
 ARG YPL_API_VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${YPL_API_VERSION}" -o ypl-api . && \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o reset-enrichment ./cmd/reset-enrichment
@@ -107,10 +107,8 @@ RUN yt-dlp --version && \
     yt-dlp -v 2>&1 | grep -E 'exe versions: .*ffmpeg n9\.0\.2-39-g7adfbe40dc.*ffprobe n9\.0\.2-39-g7adfbe40dc'
 
 # The server is a process that starts a third-party binary which makes its own
-# network requests, so it runs as nobody with anything to reach. The host
-# directory bind-mounted over /var/db/ypl has to be owned by this uid.
-RUN useradd --uid 10001 --user-group --create-home --home-dir /home/ypl --shell /usr/sbin/nologin ypl && \
-    mkdir -p /var/db/ypl && chown ypl:ypl /var/db/ypl
+# network requests, so it runs as nobody with anything to reach.
+RUN useradd --uid 10001 --user-group --create-home --home-dir /home/ypl --shell /usr/sbin/nologin ypl
 
 COPY --from=builder /build/ypl-api /usr/local/bin/ypl-api
 
@@ -118,12 +116,6 @@ COPY --from=builder /build/ypl-api /usr/local/bin/ypl-api
 # the row, and this is the only thing that reaches it. Without it in the image
 # the verdict has no way out on the deployed server.
 COPY --from=builder /build/reset-enrichment /usr/local/bin/reset-enrichment
-
-# Declared so a compose file mounting the host's database directory needs no
-# environment variable to point the server at it. Left unset, the server would
-# resolve its own default under the container filesystem, and a database inside
-# the image is destroyed by the next pull with nothing reporting it.
-ENV YPL_DATABASE_PATH=/var/db/ypl/ypl.db
 
 # The port EXPOSE names, so the two cannot disagree and `docker run -P` cannot
 # publish a port with nothing behind it.

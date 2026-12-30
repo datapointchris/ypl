@@ -429,8 +429,10 @@ func (run *run) sync(job Job) error {
 	if err != nil {
 		return err
 	}
-	if err := run.store.Queries.SetPlaylistReadTs(run.ctx, generated.SetPlaylistReadTsParams{
-		PlaylistID: job.Playlist, ReadTs: sql.NullString{String: store.Timestamp(takenAt), Valid: true},
+	if err := run.store.InTx(run.ctx, func(tx *store.Tx) error {
+		return tx.SetPlaylistReadTs(run.ctx, generated.SetPlaylistReadTsParams{
+			PlaylistID: job.Playlist, ReadTs: store.NullTime(takenAt),
+		})
 	}); err != nil {
 		return err
 	}
@@ -491,17 +493,19 @@ func (run *run) lengths() error {
 		run.report.Failures = append(run.report.Failures, Failure{Stage: run.stage, Err: fmt.Errorf("read the lengths of %d videos: %w", len(ids), err)})
 		return nil
 	}
-	for _, video := range videos {
-		if video.DurationSeconds == nil {
-			continue
+	return run.store.InTx(run.ctx, func(tx *store.Tx) error {
+		for _, video := range videos {
+			if video.DurationSeconds == nil {
+				continue
+			}
+			if err := tx.SetVideoLength(run.ctx, generated.SetVideoLengthParams{
+				VideoID: string(video.ID), DurationSeconds: sql.NullInt64{Int64: *video.DurationSeconds, Valid: true},
+			}); err != nil {
+				return err
+			}
 		}
-		if err := run.store.Queries.SetVideoLength(run.ctx, generated.SetVideoLengthParams{
-			VideoID: string(video.ID), DurationSeconds: sql.NullInt64{Int64: *video.DurationSeconds, Valid: true},
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // deleteUnlisted deletes each stored playlist absent from listed that a read by
@@ -916,8 +920,8 @@ func (run *run) record() (Report, error) {
 	ctx := context.WithoutCancel(run.ctx)
 	err := run.store.InTx(ctx, func(tx *store.Tx) error {
 		id, err := tx.InsertSyncRun(ctx, generated.InsertSyncRunParams{
-			StartedTs:          store.Timestamp(run.started),
-			FinishedTs:         store.Timestamp(run.now()),
+			StartedTs:          store.Time(run.started),
+			FinishedTs:         store.Time(run.now()),
 			QuotaDate:          run.date,
 			Outcome:            rep.Outcome,
 			Playlists:          int64(rep.Playlists),

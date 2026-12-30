@@ -121,7 +121,7 @@ func callDataAPI[T any](h *Handlers, r *http.Request, estimate youtube.Estimate,
 	row := generated.InsertServiceCallParams{
 		ClientID:  callerOf(r),
 		Method:    estimate.Method,
-		SentTs:    store.Timestamp(sentAt),
+		SentTs:    store.Time(sentAt),
 		QuotaDate: youtube.QuotaDate(sentAt),
 		Requests:  calls.channel.Requests() - requests,
 		Units:     calls.channel.Units() - spent,

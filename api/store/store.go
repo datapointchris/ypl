@@ -1,33 +1,25 @@
-// Package store is the API's SQLite database: its schema migrations, the lookup
-// rows every open seeds, and the typed queries sqlc generates from queries.sql.
+// Package store is the API's Postgres database: its schema migrations, the
+// lookup rows every open seeds, and the typed queries sqlc generates from
+// queries.sql.
 package store
 
 import (
 	"context"
 	"database/sql"
-	"embed"
 	"errors"
 	"fmt"
-	"io/fs"
-	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
-	"github.com/pressly/goose/v3"
-	"golang.org/x/sys/unix"
-	_ "modernc.org/sqlite" // registers the "sqlite" driver
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/datapointchris/ypl/api/merge"
 	"github.com/datapointchris/ypl/api/store/generated"
+	"github.com/datapointchris/ypl/api/store/instant"
 	"github.com/datapointchris/ypl/api/tracklist"
 	"github.com/datapointchris/ypl/api/youtube"
 )
-
-//go:embed migrations/*.sql
-var migrations embed.FS
 
 // described is the label and the description that a lookup row gives one
 // member of its vocabulary.
@@ -173,24 +165,17 @@ type BaseItem struct {
 	Placed  bool
 }
 
-// Store is a database with its migrations applied and its lookups seeded.
-//
-// Writes go through one connection, so two writers never race on
-// busy_timeout and fail with SQLITE_BUSY under load. Reads go through a pool
-// of their own, so a read never waits behind a write transaction, and each of
-// its connections opens refusing writes.
+// Store is a migrated database with its lookups seeded. Every write goes
+// through InTx, which holds the write lock, and every plain read goes through
+// Reads, whose connections refuse a write.
 type Store struct {
-	writer *sql.DB
-	reader *sql.DB
+	pool     *pgxpool.Pool
+	readPool *pgxpool.Pool
+	queries  *generated.Queries
 
-	// Queries runs on the single writer connection, one statement at a time.
-	// Writes that have to land together go through InTx. It waits behind any
-	// transaction under way, so a plain read goes through Reads.
-	Queries *generated.Queries
-
-	// Reads runs on the read pool, one statement at a time, and fails any write
-	// with SQLITE_READONLY. Reads that have to see one state go through
-	// InReadTx.
+	// Reads runs a plain read, one statement at a time, on connections opened
+	// with default_transaction_read_only on. A write through it fails with
+	// SQLSTATE 25006.
 	Reads *generated.Queries
 }
 
@@ -200,82 +185,41 @@ type Tx struct {
 	*generated.Queries
 }
 
-// Path is YPL_DATABASE_PATH, or api.db in ypl's directory under $XDG_DATA_HOME.
-// The database is data rather than state: the server keeps the only copy of
-// what it stores.
-func Path() (string, error) {
-	path := os.Getenv("YPL_DATABASE_PATH")
-	if retired := os.Getenv("DATABASE_PATH"); retired != "" && retired != path {
-		return "", errors.New("DATABASE_PATH is retired: set YPL_DATABASE_PATH instead")
+// Open connects to the database as login, naming itself to the server as
+// application. It refuses a database that lacks a migration this release
+// holds, then seeds the lookup tables and derives every track again.
+//
+// The lookups are seeded here rather than by the migrations, because a load of
+// a dump replaces every row of a lookup table with the dump's, and the server
+// that starts after the load is the first to know its own vocabulary.
+func Open(ctx context.Context, login Login, application string) (*Store, error) {
+	config, err := pgxpool.ParseConfig(login.URL())
+	if err != nil {
+		return nil, fmt.Errorf("read the login %s: %w", login, err)
 	}
-	if path != "" {
-		return path, nil
+	config.ConnConfig.RuntimeParams["application_name"] = application
+	readConfig := config.Copy()
+	readConfig.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		return nil, fmt.Errorf("prepare connections to %s: %w", login, err)
 	}
-	data := os.Getenv("XDG_DATA_HOME")
-	if data == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("find the data directory: %w", err)
+	readPool, err := pgxpool.NewWithConfig(ctx, readConfig)
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("prepare read connections to %s: %w", login, err)
+	}
+	st := &Store{pool: pool, readPool: readPool, queries: generated.New(pool), Reads: generated.New(readPool)}
+	for _, step := range []func(context.Context) error{
+		func(ctx context.Context) error { return waitForServer(ctx, login, pool.Ping) },
+		func(ctx context.Context) error { return checkMigrated(ctx, readPool) },
+		st.seed,
+		st.Rederive,
+	} {
+		if err := step(ctx); err != nil {
+			st.Close()
+			return nil, err
 		}
-		data = filepath.Join(home, ".local", "share")
-	}
-	return filepath.Join(data, "ypl", "api.db"), nil
-}
-
-// URI is the file: URI naming path, with query as its parameters. It carries no
-// host, so a relative path stays a path: `file://api.db` would make SQLite read
-// api.db as the URI's authority.
-func URI(path, query string) string {
-	return (&url.URL{Scheme: "file", Path: path, OmitHost: true, RawQuery: query}).String()
-}
-
-// Open opens the database at path, creating it and its directory if needed,
-// then applies every pending migration and seeds the lookup tables.
-func Open(ctx context.Context, path string) (*Store, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("create the database directory: %w", err)
-	}
-	// Pragmas go in the URI because a pragma set with a statement configures
-	// only the pooled connection that ran it. The driver applies these to every
-	// connection as it opens.
-	//
-	// _txlock=immediate makes a write transaction take the write lock as it
-	// begins. One that reads before it writes otherwise holds a snapshot that a
-	// commit on another connection makes stale, and its first write then fails
-	// with SQLITE_BUSY without busy_timeout waiting.
-	writer, err := sql.Open("sqlite", URI(path, "_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"))
-	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", path, err)
-	}
-	writer.SetMaxOpenConns(1)
-	unlock, err := lockMigrations(path)
-	if err != nil {
-		_ = writer.Close()
-		return nil, err
-	}
-	err = migrate(ctx, writer)
-	unlock()
-	if err != nil {
-		_ = writer.Close()
-		return nil, err
-	}
-	// The read pool opens once the writer has made the file and set WAL, which
-	// the file keeps. query_only refuses every write on each of its
-	// connections. A read transaction begins deferred, so it takes no
-	// _txlock.
-	reader, err := sql.Open("sqlite", URI(path, "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=query_only(1)"))
-	if err != nil {
-		_ = writer.Close()
-		return nil, fmt.Errorf("open %s for reading: %w", path, err)
-	}
-	st := &Store{writer: writer, reader: reader, Queries: generated.New(writer), Reads: generated.New(reader)}
-	if err := st.seed(ctx); err != nil {
-		_ = st.Close()
-		return nil, err
-	}
-	if err := st.Rederive(ctx); err != nil {
-		_ = st.Close()
-		return nil, err
 	}
 	return st, nil
 }
@@ -322,42 +266,50 @@ func (s *Store) Rederive(ctx context.Context) error {
 	})
 }
 
-// Close closes the writer and the read pool.
-func (s *Store) Close() error {
-	return errors.Join(s.writer.Close(), s.reader.Close())
+// Close closes both connection pools, once every connection taken from them is
+// back.
+func (s *Store) Close() {
+	s.readPool.Close()
+	s.pool.Close()
 }
 
-// InTx runs fn inside one transaction on the writer, committing when fn
-// returns nil and rolling back otherwise. The transaction holds the only write
-// connection, so fn writes through tx and never through Queries.
+// InTx runs fn inside one transaction, committing when fn returns nil and
+// rolling back otherwise.
+//
+// The transaction first waits for every other one InTx began to end, so two
+// never interleave: one that reads a row and writes from what it read cannot
+// meet a row another changed in between. Postgres's own isolation would leave
+// each to retry instead, and nothing written here retries.
 func (s *Store) InTx(ctx context.Context, fn func(*Tx) error) error {
-	tx, err := s.writer.BeginTx(ctx, nil)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
-	if err := fn(&Tx{Queries: s.Queries.WithTx(tx)}); err != nil {
-		_ = tx.Rollback()
+	q := s.queries.WithTx(tx)
+	if err := q.TakeWriteLock(ctx, writeLockKey); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		return fmt.Errorf("wait for the other write transactions: %w", err)
+	}
+	if err := fn(&Tx{Queries: q}); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
 }
 
-// InReadTx runs fn inside one read transaction and rolls it back when fn
+// InReadTx runs fn inside one read-only transaction and rolls it back when fn
 // returns. Every statement fn runs reads the database as it stood at fn's first
 // read, whatever commits on another connection meanwhile, and a write fn makes
-// fails with SQLITE_READONLY.
-//
-// The driver does not enforce a read-only transaction, so the refusal comes
-// from the read pool, whose every connection opens query_only.
+// fails.
 func (s *Store) InReadTx(ctx context.Context, fn func(*generated.Queries) error) error {
-	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.readPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return fmt.Errorf("begin read transaction: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	return fn(s.Reads.WithTx(tx))
 }
 
@@ -536,153 +488,53 @@ func (tx *Tx) rewriteBaseSpan(ctx context.Context, playlistID string, stored, it
 	return nil
 }
 
-// lockMigrations takes an exclusive lock held for as long as migrations run,
-// and returns the function that releases it.
-//
-// Two programs open this store — the server and each command under
-// `api/cmd/` — and both migrate on the way in. goose offers a session lock for
-// Postgres and none for SQLite, so without this each runs `Up` against the same
-// file and a second one arriving mid-create fails on a schema that is half
-// applied. The window is the first open of an empty database, which is exactly
-// the moment `reset-enrichment`, the other program that opens this store, is
-// most likely to be run beside a starting server.
-//
-// The lock is a file beside the database rather than a row in it, because the
-// thing being serialized is the creation of the tables a row would live in.
-// flock is advisory and released by the kernel if the holder dies, so a crash
-// mid-migration leaves no lock to clear by hand.
-func lockMigrations(path string) (func(), error) {
-	file, err := os.OpenFile(path+".migrate.lock", os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open the migration lock: %w", err)
-	}
-	if err := unix.Flock(int(file.Fd()), unix.LOCK_EX); err != nil {
-		_ = file.Close()
-		return nil, fmt.Errorf("take the migration lock: %w", err)
-	}
-	return func() {
-		_ = unix.Flock(int(file.Fd()), unix.LOCK_UN)
-		_ = file.Close()
-	}, nil
-}
-
-// serverLockPoll is how often a waiting server tries the lock. A flock that
-// blocks cannot hear a canceled context.
-const serverLockPoll = 100 * time.Millisecond
-
-// TakeServerLock waits until no other server holds the store at path, then
-// holds it until release or until this process exits, however it exits. holder
-// is written into the lock file for a waiting server to name. waiting hears
-// once what the holder wrote, when the first try finds it held. The error wraps
-// ctx's once ctx ends first.
-//
-// Only the server takes this lock, so two servers never sync one store and
-// push the same planned writes to YouTube twice. The commands under `api/cmd/`
-// take only the migration lock, and run beside a server. A flock reaches one
-// kernel, so the database has to sit on a disk only one machine mounts. The
-// file is never removed, because a server that removed it would lock a new
-// file while another still held the old one.
-func TakeServerLock(ctx context.Context, path, holder string, waiting func(heldBy string)) (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("create the database directory: %w", err)
-	}
-	lock := serverLockPath(path)
-	file, err := os.OpenFile(lock, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open the server lock: %w", err)
-	}
-	heldBy := ""
-	for announced := false; ; announced = true {
-		err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, unix.EWOULDBLOCK) {
-			_ = file.Close()
-			return nil, fmt.Errorf("take the server lock %s: %w", lock, err)
-		}
-		if !announced {
-			held, _ := os.ReadFile(lock)
-			heldBy = strings.TrimSpace(string(held))
-			waiting(heldBy)
-		}
-		select {
-		case <-ctx.Done():
-			_ = file.Close()
-			return nil, fmt.Errorf("the server lock %s is held by %s: %w", lock, heldBy, ctx.Err())
-		case <-time.After(serverLockPoll):
-		}
-	}
-	// A failed write leaves the lock held and only its holder unnamed.
-	if file.Truncate(0) == nil {
-		_, _ = file.WriteAt([]byte(holder+"\n"), 0)
-	}
-	return func() { _ = file.Close() }, nil
-}
-
-// serverLockPath is the file TakeServerLock locks for the store at path.
-func serverLockPath(path string) string {
-	return path + ".server.lock"
-}
-
-func migrate(ctx context.Context, db *sql.DB) error {
-	fsys, err := fs.Sub(migrations, "migrations")
-	if err != nil {
-		return fmt.Errorf("read embedded migrations: %w", err)
-	}
-	provider, err := goose.NewProvider(goose.DialectSQLite3, db, fsys)
-	if err != nil {
-		return fmt.Errorf("prepare migrations: %w", err)
-	}
-	if _, err := provider.Up(ctx); err != nil {
-		return fmt.Errorf("apply migrations: %w", err)
-	}
-	return nil
-}
-
 func (s *Store) seed(ctx context.Context) error {
+	return s.InTx(ctx, func(tx *Tx) error { return tx.seed(ctx) })
+}
+
+func (tx *Tx) seed(ctx context.Context) error {
 	for _, source := range tracklist.Sources {
 		said, err := description(trackSources, source)
 		if err == nil {
-			err = s.Queries.UpsertTrackSource(ctx, generated.UpsertTrackSourceParams{Source: string(source), Label: said.Label, Description: said.Description})
+			err = tx.UpsertTrackSource(ctx, generated.UpsertTrackSourceParams{Source: string(source), Label: said.Label, Description: said.Description})
 		}
 		if err != nil {
 			return fmt.Errorf("seed track source %s: %w", source, err)
 		}
 	}
 	for _, outcome := range syncOutcomes {
-		if err := s.Queries.UpsertSyncOutcome(ctx, outcome); err != nil {
+		if err := tx.UpsertSyncOutcome(ctx, outcome); err != nil {
 			return fmt.Errorf("seed sync outcome %s: %w", outcome.Outcome, err)
 		}
 	}
 	for _, stage := range syncStages {
-		if err := s.Queries.UpsertSyncStage(ctx, stage); err != nil {
+		if err := tx.UpsertSyncStage(ctx, stage); err != nil {
 			return fmt.Errorf("seed sync stage %s: %w", stage.Stage, err)
 		}
 	}
 	for _, privacy := range youtube.Privacies {
 		said, err := description(playlistPrivacies, privacy)
 		if err == nil {
-			err = s.Queries.UpsertPlaylistPrivacy(ctx, generated.UpsertPlaylistPrivacyParams{Privacy: privacy, Label: said.Label, Description: said.Description})
+			err = tx.UpsertPlaylistPrivacy(ctx, generated.UpsertPlaylistPrivacyParams{Privacy: privacy, Label: said.Label, Description: said.Description})
 		}
 		if err != nil {
 			return fmt.Errorf("seed playlist privacy %s: %w", privacy, err)
 		}
 	}
 	for _, outcome := range youtubeWriteOutcomes {
-		if err := s.Queries.UpsertYouTubeWriteOutcome(ctx, outcome); err != nil {
+		if err := tx.UpsertYouTubeWriteOutcome(ctx, outcome); err != nil {
 			return fmt.Errorf("seed YouTube write outcome %s: %w", outcome.Outcome, err)
 		}
 	}
 	for _, method := range youtubeWriteMethods {
-		if err := s.Queries.UpsertYouTubeWriteMethod(ctx, method); err != nil {
+		if err := tx.UpsertYouTubeWriteMethod(ctx, method); err != nil {
 			return fmt.Errorf("seed YouTube write method %s: %w", method.Method, err)
 		}
 	}
 	for _, sort := range merge.Sorts {
 		said, err := description(playlistSorts, sort)
 		if err == nil {
-			err = s.Queries.UpsertPlaylistSort(ctx, generated.UpsertPlaylistSortParams{Sort: string(sort), Label: said.Label, Description: said.Description})
+			err = tx.UpsertPlaylistSort(ctx, generated.UpsertPlaylistSortParams{Sort: string(sort), Label: said.Label, Description: said.Description})
 		}
 		if err != nil {
 			return fmt.Errorf("seed playlist sort %s: %w", sort, err)
@@ -697,7 +549,7 @@ func (s *Store) seed(ctx context.Context) error {
 func ItemWritesSince(ctx context.Context, q *generated.Queries, playlistID string, readAt time.Time) (bool, error) {
 	n, err := q.CountItemWritesAfter(ctx, generated.CountItemWritesAfterParams{
 		PlaylistID: sql.NullString{String: playlistID, Valid: true},
-		After:      sql.NullString{String: Timestamp(readAt.Add(-youtube.ReadLag)), Valid: true},
+		After:      Time(readAt.Add(-youtube.ReadLag)),
 	})
 	if err != nil {
 		return false, fmt.Errorf("count the recent writes to the items of %s: %w", playlistID, err)
@@ -705,8 +557,19 @@ func ItemWritesSince(ctx context.Context, q *generated.Queries, playlistID strin
 	return n > 0, nil
 }
 
-// Timestamp is t as the store holds a time: UTC, to the second, in RFC 3339.
-// Times held this way order as text.
+// Time is t as the store holds a time: in UTC, to the second. A time written
+// to the API is written from the stored one, so a time an answer carries can
+// name a row as a cursor.
+func Time(t time.Time) instant.Instant {
+	return instant.Of(t)
+}
+
+// NullTime is t as a column that may be NULL holds it.
+func NullTime(t time.Time) instant.Null {
+	return instant.NullOf(t)
+}
+
+// Timestamp is t as the API writes a time: in UTC, to the second, in RFC 3339.
 func Timestamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
@@ -735,7 +598,7 @@ func (tx *Tx) BeginWrite(ctx context.Context, w Write) (int64, error) {
 		VideoID:    sql.NullString{String: w.VideoID, Valid: w.VideoID != ""},
 		EntryID:    sql.NullInt64{Int64: w.EntryID, Valid: w.EntryID != 0},
 		Position:   w.Position,
-		SentTs:     Timestamp(w.SentAt),
+		SentTs:     Time(w.SentAt),
 		QuotaDate:  youtube.QuotaDate(w.SentAt),
 	})
 	if err != nil {
@@ -784,7 +647,7 @@ func (tx *Tx) SettleWrite(ctx context.Context, s Settlement) error {
 		PlaylistID: sql.NullString{String: s.PlaylistID, Valid: s.PlaylistID != ""},
 		ItemID:     sql.NullString{String: s.ItemID, Valid: s.ItemID != ""},
 		Outcome:    s.Outcome,
-		SettledTs:  sql.NullString{String: Timestamp(s.SettledAt), Valid: true},
+		SettledTs:  NullTime(s.SettledAt),
 		Requests:   sql.NullInt64{Int64: s.Requests, Valid: true},
 		Units:      sql.NullInt64{Int64: s.Units, Valid: true},
 	}
@@ -808,7 +671,7 @@ func (tx *Tx) SettleWrite(ctx context.Context, s Settlement) error {
 func WriteNewerThanRead(ctx context.Context, q *generated.Queries, playlistID string, readAt time.Time) (method string, ok bool, err error) {
 	row, err := q.LatestPlaylistWriteSettledAfter(ctx, generated.LatestPlaylistWriteSettledAfterParams{
 		PlaylistID:   sql.NullString{String: playlistID, Valid: true},
-		SettledAfter: sql.NullString{String: Timestamp(readAt.Add(-youtube.ReadLag)), Valid: true},
+		SettledAfter: NullTime(readAt.Add(-youtube.ReadLag)),
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

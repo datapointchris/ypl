@@ -1,4 +1,4 @@
-# The ypl server: one process over one SQLite file, behind a Service.
+# The ypl server: one process over the cluster's Postgres, behind a Service.
 #
 # The cluster supplies what this directory does not create:
 #
@@ -10,9 +10,13 @@
 #   YOUTUBE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN and YPL_YOUTUBE_COOKIE_KEY.
 #   The server refuses to start without the first three, and answers a
 #   watch-history read 503 without the fourth.
+# - A Secret named postgres-app, holding the database's app role's login as
+#   POSTGRES_HOST, POSTGRES_PORT, POSTGRES_USERNAME, POSTGRES_PASSWORD and
+#   POSTGRES_DB. The server refuses a database that migrate/'s Job has not
+#   brought to the release's schema.
 # - A route to the Service for ypl's public name, which PUBLIC_URL names.
-# - Each NetworkPolicy the pod reaches the identity provider, YouTube and the
-#   telemetry collector through.
+# - Each NetworkPolicy the pod reaches Postgres, the identity provider, YouTube
+#   and the telemetry collector through.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -38,10 +42,10 @@ spec:
       port: 8080
       targetPort: http
 ---
-# A StatefulSet of one, because the store takes one writer and the yt-dlp door
+# A StatefulSet of one, because one server syncs the store and the yt-dlp door
 # paces every read from one address inside one process. A Deployment replaces a
-# deleted pod while the old one is still terminating, and ReadWriteOnce lets
-# both mount the volume on one node.
+# deleted pod while the old one is still terminating, and the new one would
+# then wait on the old one's lock in the database.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -72,16 +76,11 @@ spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
       # The pod names its uid, because an admission policy reads the pod spec
-      # and never the image's USER. 10001 is the image's USER too, and the
-      # group owns the store's volume.
+      # and never the image's USER. 10001 is the image's USER too.
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
-        fsGroup: 10001
-        # The volume's own directory already carries the group once the first
-        # start sets it, so the kubelet walks nothing after that.
-        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
       # Above api/main.go's shutdownGrace, the longest the server drains after
@@ -95,12 +94,15 @@ spec:
           ports:
             - name: http
               containerPort: 8080
-          # Listed last, the Secret wins over any key of the same name in the ConfigMap.
+          # Listed after it, each Secret wins over any key of the same name in
+          # the ConfigMap.
           envFrom:
             - configMapRef:
                 name: ypl-settings
             - secretRef:
                 name: ypl-youtube
+            - secretRef:
+                name: postgres-app
           env:
             - name: NODE_NAME
               valueFrom:
@@ -110,6 +112,14 @@ spec:
             # NODE_NAME has to come first in this list for $(NODE_NAME) to expand.
             - name: OTEL_RESOURCE_ATTRIBUTES
               value: deployment.environment.name=production,k8s.node.name=$(NODE_NAME)
+            # The release labels each pod with the app's version, and the server
+            # answers it at GET /api/v1/version as v<version>. The committed
+            # base carries no such label, so its pod reads an empty value and
+            # the server answers its image's own tag.
+            - name: YPL_RELEASE_VERSION
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['app.kubernetes.io/version']
           # The server binds its port once its configuration reads, and answers
           # /health from then on, while it opens the store. /ready answers 503
           # until the store is open and the identity provider's keys are read the
@@ -150,16 +160,11 @@ spec:
             capabilities:
               drop: [ALL]
           volumeMounts:
-            - name: db
-              mountPath: /var/db/ypl
             - name: tmp
               mountPath: /tmp
             - name: home
               mountPath: /home/ypl
       volumes:
-        - name: db
-          persistentVolumeClaim:
-            claimName: ypl-db
         # Each yt-dlp read writes in a directory of its own here, removed once
         # its answer ends: a caption track, a video's audio, or a person's run.
         # The server stops a run once the disk holds less than DiskFloor in

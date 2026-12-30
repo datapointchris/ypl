@@ -32,7 +32,7 @@ sha256sum --ignore-missing -c checksums.txt && tar -xzf ypl_*_"${platform}".tar.
 ypl update                                   # later: move to the newest release, verified the same way
 task cli:install                             # or build this checkout into ~/.local/bin, as a development build
 
-docker pull ghcr.io/datapointchris/ypl-api   # the server's image; :sha-<short> names one build and never moves
+docker pull ghcr.io/datapointchris/ypl-api:<semver>   # the server's image at a version; :sha-<short> names one build
 ```
 
 A daily run rebuilds the server's image where Debian has a newer package for it. That build is tagged
@@ -58,7 +58,8 @@ development build.
 
 The server refuses a request holding a field it does not take. Its error then ends with a line
 naming the CLI's version and the server's, each as that side reports it, such as
-`versions: ypl v0.13.0, server sha-1a2b3c4`.
+`versions: ypl v0.13.0, server v3.1.0`. The server reports the release tag of the manifests that run
+it. A server that no release deployed reports its image's `sha-<short>` tag.
 
 ## Starting from scratch
 
@@ -70,10 +71,15 @@ running.
 export YOUTUBE_CLIENT_ID=… YOUTUBE_CLIENT_SECRET=…    # the channel's Google OAuth client
 export YOUTUBE_REFRESH_TOKEN=$(go -C api run ./cmd/authorize-youtube | jq -r .refresh_token)  # approve as the channel
 export YPL_YOUTUBE_COOKIE_KEY=$(openssl rand -base64 32)  # seals the watch-history session in the store
-docker run -d --name ypl -p 8080:8080 -v ypl-db:/var/db/ypl \
+export POSTGRES_HOST=db.example.com POSTGRES_DB=ypl     # a database with an owner role and an app role
+image=ghcr.io/datapointchris/ypl-api:<semver>
+docker run --rm -e POSTGRES_HOST -e POSTGRES_DB -e POSTGRES_USERNAME=ypl -e POSTGRES_PASSWORD=… \
+  "$image" ypl-api migrate                            # as the owner: brings the schema to this version
+docker run -d --name ypl -p 8080:8080 \
   -e YOUTUBE_CLIENT_ID -e YOUTUBE_CLIENT_SECRET -e YOUTUBE_REFRESH_TOKEN -e YPL_YOUTUBE_COOKIE_KEY \
+  -e POSTGRES_HOST -e POSTGRES_DB -e POSTGRES_USERNAME=ypl_app -e POSTGRES_PASSWORD=… \
   -e OIDC_ISSUER=https://auth.example.com -e PUBLIC_URL=https://ypl.example.com \
-  ghcr.io/datapointchris/ypl-api:latest               # its first pass syncs every playlist
+  "$image"                                            # its first pass syncs every playlist
 curl -fsS https://ypl.example.com/ready               # 200 once it has read the identity provider
 
 # Each machine that plays
@@ -101,8 +107,10 @@ without touching the others.
 server's metadata unless it names the URL the client asked. The server serves no metadata while
 `PUBLIC_URL` is unset, and `ypl auth login` then has no issuer to fill in.
 
-The image runs as uid 10001, so a host directory mounted at `/var/db/ypl` has to be owned by it. A
-store left inside the container goes with the container.
+The store is a Postgres database with two roles. Its owner owns the schema, and `ypl-api migrate`
+logs in as it. The app role holds `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the tables and
+`USAGE` on the sequences, and the server logs in as it. The server refuses a database that the
+version's `migrate` has not reached.
 
 `ypl completion zsh --help` says where to keep the script so every new shell loads it. The same
 command takes `bash`, `fish` or `powershell`.

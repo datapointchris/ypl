@@ -109,7 +109,7 @@ func (h *Handlers) createPlay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	playedTs := store.Timestamp(playedAt)
+	playedTs := store.Time(playedAt)
 
 	var stored generated.GetPlayRow
 	var created bool
@@ -151,8 +151,8 @@ func (h *Handlers) createPlay(w http.ResponseWriter, r *http.Request) {
 		wire.JSON(w, http.StatusCreated, playFrom(stored))
 		return
 	}
-	if stored.VideoID != body.VideoID || (body.PlayedTs != nil && stored.PlayedTs != playedTs) {
-		wire.Refuse(w, http.StatusConflict, wire.CodePlayConflict, "play %s is already stored for video %s at %s", stored.PlayID, stored.VideoID, stored.PlayedTs)
+	if stored.VideoID != body.VideoID || (body.PlayedTs != nil && !stored.PlayedTs.Equal(playedTs.Time)) {
+		wire.Refuse(w, http.StatusConflict, wire.CodePlayConflict, "play %s is already stored for video %s at %s", stored.PlayID, stored.VideoID, store.Timestamp(stored.PlayedTs.Time))
 		return
 	}
 	wire.JSON(w, http.StatusOK, playFrom(stored))
@@ -357,7 +357,7 @@ func (h *Handlers) listSuggestions(w http.ResponseWriter, r *http.Request) {
 	}
 	suggestions := make([]suggestion, len(rows))
 	for i, row := range rows {
-		lastPlayed, err := textOrNull(row.LastPlayedTs)
+		lastPlayed, err := timestampOrNull(row.LastPlayedTs)
 		if err != nil {
 			h.writeInternalError(w, r, fmt.Errorf("last play of %s: %w", row.VideoID, err))
 			return
@@ -378,19 +378,20 @@ func playFrom(row generated.GetPlayRow) play {
 	return play{
 		ID:       row.PlayID,
 		Handle:   row.Handle,
-		PlayedTs: row.PlayedTs,
+		PlayedTs: store.Timestamp(row.PlayedTs.Time),
 		Video:    playedVideo{ID: row.VideoID, Title: row.Title, ChannelTitle: row.ChannelTitle},
 	}
 }
 
-// textOrNull is an aggregate the driver scanned without a declared type: nil for
-// NULL, or its text.
-func textOrNull(v any) (*string, error) {
+// timestampOrNull is an aggregate time the driver scanned without a declared
+// type: nil for NULL, or the time as the API writes it.
+func timestampOrNull(v any) (*string, error) {
 	switch v := v.(type) {
 	case nil:
 		return nil, nil
-	case string:
-		return &v, nil
+	case time.Time:
+		written := store.Timestamp(v)
+		return &written, nil
 	}
-	return nil, fmt.Errorf("%v is a %T, want text or NULL", v, v)
+	return nil, fmt.Errorf("%v is a %T, want a time or NULL", v, v)
 }

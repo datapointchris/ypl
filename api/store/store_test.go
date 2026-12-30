@@ -1,203 +1,112 @@
-package store
+package store_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
+	"time"
 
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
+	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/datapointchris/ypl/api/store"
 	"github.com/datapointchris/ypl/api/store/generated"
+	"github.com/datapointchris/ypl/api/store/storetest"
 )
 
-func open(t *testing.T) (*Store, string) {
+func open(t *testing.T) *store.Store {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "api.db")
-	st, err := Open(context.Background(), path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	return st, path
+	return storetest.Open(t)
 }
 
-func countSources(t *testing.T, st *Store) int {
+func count(t *testing.T, st *store.Store, table string) int {
 	t.Helper()
 	var n int
-	if err := st.writer.QueryRowContext(context.Background(), "SELECT count(*) FROM track_sources").Scan(&n); err != nil {
-		t.Fatalf("count track sources: %v", err)
+	if err := st.Pool().QueryRow(context.Background(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
+		t.Fatalf("count %s: %v", table, err)
 	}
 	return n
 }
 
-func countVideos(t *testing.T, st *Store) int64 {
+func countVideos(t *testing.T, st *store.Store) int64 {
 	t.Helper()
-	n, err := st.Queries.CountVideos(context.Background())
+	n, err := st.Reads.CountVideos(context.Background())
 	if err != nil {
 		t.Fatalf("count videos: %v", err)
 	}
 	return n
 }
 
-func TestPathPrefersTheEnvironmentThenDataHome(t *testing.T) {
-	t.Setenv("YPL_DATABASE_PATH", "/data/ypl.db")
-	if got, err := Path(); err != nil || got != "/data/ypl.db" {
-		t.Fatalf("Path with YPL_DATABASE_PATH set = %q, %v", got, err)
+// The server logs in as a role that cannot change the schema, so it refuses a
+// database its migrations have not reached, and the owner's Migrate is what
+// lets it open.
+func TestOpenRefusesADatabaseMigrateHasNotReached(t *testing.T) {
+	ctx := context.Background()
+	owner, app := storetest.Unmigrated(t)
+
+	if st, err := store.Open(ctx, app, "test"); err == nil {
+		st.Close()
+		t.Fatal("opened a database no migration has reached")
 	}
-
-	t.Setenv("YPL_DATABASE_PATH", "")
-	t.Setenv("XDG_DATA_HOME", "/share")
-	if got, err := Path(); err != nil || got != "/share/ypl/api.db" {
-		t.Fatalf("Path under XDG_DATA_HOME = %q, %v", got, err)
+	if applied, err := store.Migrate(ctx, owner); err != nil || applied == 0 {
+		t.Fatalf("the owner's Migrate = %d, %v, want every migration applied", applied, err)
 	}
-}
-
-func TestARelativePathOpensAtThatPath(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-
-	for _, path := range []string{"api.db", filepath.Join("rel", "api.db")} {
-		st, err := Open(context.Background(), path)
-		if err != nil {
-			t.Fatalf("Open(%q): %v", path, err)
-		}
-		_ = st.Close()
-		if _, err := os.Stat(filepath.Join(dir, path)); err != nil {
-			t.Fatalf("Open(%q) did not create the file at that path: %v", path, err)
-		}
+	if applied, err := store.Migrate(ctx, owner); err != nil || applied != 0 {
+		t.Fatalf("a second Migrate = %d, %v, want none left to apply", applied, err)
 	}
-}
-
-func TestOpenCreatesAMissingDirectory(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "nested", "ypl", "api.db")
-	st, err := Open(context.Background(), path)
+	st, err := store.Open(ctx, app, "test")
 	if err != nil {
-		t.Fatalf("Open under a missing directory: %v", err)
+		t.Fatalf("open after Migrate: %v", err)
 	}
-	_ = st.Close()
-}
-
-func TestOpenAppliesMigrationsAndSeedsTheSources(t *testing.T) {
-	st, path := open(t)
-	if got, want := countSources(t, st), len(trackSources); got != want {
-		t.Fatalf("track sources = %d, want %d", got, want)
-	}
-
-	// Two programs open this store and both migrate on the way in, so the
-	// migration is serialized by a lock beside the database. Opening a second
-	// store on the same path while the first is live is what `reset-enrichment`
-	// run beside a starting server does, and it has to find the schema whole
-	// rather than half applied.
-	beside, err := Open(context.Background(), path)
-	if err != nil {
-		t.Fatalf("open a second store on the same path: %v", err)
-	}
-	defer func() { _ = beside.Close() }()
-	if got, want := countSources(t, beside), len(trackSources); got != want {
-		t.Fatalf("the second open sees %d track sources, want %d", got, want)
-	}
-	// The lock is released rather than held for the life of the store, or the
-	// second open above would block until the first one closed.
-	if _, err := os.Stat(path + ".migrate.lock"); err != nil {
-		t.Errorf("the migration lock file is not beside the database: %v", err)
+	defer st.Close()
+	if got := count(t, st, "track_sources"); got != store.TrackSourceCount {
+		t.Fatalf("track sources = %d, want %d", got, store.TrackSourceCount)
 	}
 }
 
 func TestReopeningAnExistingDatabaseChangesNothing(t *testing.T) {
 	ctx := context.Background()
-	first, path := open(t)
-	if err := first.Queries.SeedVideo(ctx, video("v1")); err != nil {
+	login := storetest.Login(t)
+	first, err := store.Open(ctx, login, "test")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if err := first.InTx(ctx, func(tx *store.Tx) error { return tx.SeedVideo(ctx, video("v1")) }); err != nil {
 		t.Fatalf("seed video: %v", err)
 	}
-	if err := first.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
+	first.Close()
 
-	again, err := Open(ctx, path)
+	again, err := store.Open(ctx, login, "test")
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
-	defer func() { _ = again.Close() }()
+	defer again.Close()
 
-	if got := countSources(t, again); got != len(trackSources) {
-		t.Fatalf("track sources after reopen = %d, want %d", got, len(trackSources))
+	if got := count(t, again, "track_sources"); got != store.TrackSourceCount {
+		t.Fatalf("track sources after reopen = %d, want %d", got, store.TrackSourceCount)
 	}
 	if n := countVideos(t, again); n != 1 {
 		t.Fatalf("videos after reopen = %d, want 1", n)
 	}
 }
 
-// Pragmas set with a statement reach one pooled connection, so the check holds
-// several read connections open at once beside the one writer.
-func TestEveryConnectionEnforcesForeignKeysInWALModeAndEveryReadOneRefusesWrites(t *testing.T) {
-	ctx := context.Background()
-	st, _ := open(t)
-
-	var conns []*sql.Conn
-	defer func() {
-		for _, conn := range conns {
-			_ = conn.Close()
-		}
-	}()
-	for i := range 5 {
-		pool, wantQueryOnly := st.reader, 1
-		if i == 0 {
-			pool, wantQueryOnly = st.writer, 0
-		}
-		conn, err := pool.Conn(ctx)
-		if err != nil {
-			t.Fatalf("conn: %v", err)
-		}
-		conns = append(conns, conn)
-
-		var foreignKeys, queryOnly int
-		if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
-			t.Fatalf("foreign_keys: %v", err)
-		}
-		if err := conn.QueryRowContext(ctx, "PRAGMA query_only").Scan(&queryOnly); err != nil {
-			t.Fatalf("query_only: %v", err)
-		}
-		var journal string
-		if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
-			t.Fatalf("journal_mode: %v", err)
-		}
-		if foreignKeys != 1 || journal != "wal" || queryOnly != wantQueryOnly {
-			t.Fatalf("connection %d: foreign_keys=%d journal_mode=%s query_only=%d, want 1, wal and %d", i, foreignKeys, journal, queryOnly, wantQueryOnly)
-		}
-	}
-}
-
 func TestATrackNamingAnUnknownVideoIsRefused(t *testing.T) {
-	st, _ := open(t)
-	err := st.Queries.InsertTrack(context.Background(), track("missing", 1, "chapter"))
+	st := open(t)
+	err := st.InTx(context.Background(), func(tx *store.Tx) error { return tx.InsertTrack(context.Background(), track("missing", 1, "chapter")) })
 	if err == nil {
 		t.Fatal("inserted a track for a video the database does not hold")
 	}
 }
 
-func TestUnavailabilityIsABoolean(t *testing.T) {
-	st, _ := open(t)
-	_, err := st.writer.ExecContext(context.Background(),
-		"INSERT INTO videos (video_id, title, channel_title, is_unavailable) VALUES ('v1', 't', 'c', 2)")
-	if err == nil {
-		t.Fatal("stored is_unavailable = 2")
-	}
-}
-
 func TestReplaceTracksReplacesTheWholeTracklist(t *testing.T) {
 	ctx := context.Background()
-	st, _ := open(t)
-	if err := st.Queries.SeedVideo(ctx, video("v1")); err != nil {
+	st := open(t)
+	if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.SeedVideo(ctx, video("v1")) }); err != nil {
 		t.Fatalf("seed video: %v", err)
 	}
 	replace(t, st, track("", 1, "chapter"), track("", 2, "chapter"), track("", 3, "chapter"))
 	replace(t, st, track("", 1, "chapter"))
 
-	tracks, err := st.Queries.ListTracks(ctx, "v1")
+	tracks, err := st.Reads.ListTracks(ctx, "v1")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -210,20 +119,20 @@ func TestReplaceTracksReplacesTheWholeTracklist(t *testing.T) {
 // so the video keeps the tracklist it had.
 func TestAFailedReplacementKeepsThePreviousTracklist(t *testing.T) {
 	ctx := context.Background()
-	st, _ := open(t)
-	if err := st.Queries.SeedVideo(ctx, video("v1")); err != nil {
+	st := open(t)
+	if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.SeedVideo(ctx, video("v1")) }); err != nil {
 		t.Fatalf("seed video: %v", err)
 	}
 	replace(t, st, track("", 1, "chapter"), track("", 2, "chapter"))
 
-	err := st.InTx(ctx, func(tx *Tx) error {
+	err := st.InTx(ctx, func(tx *store.Tx) error {
 		return tx.ReplaceTracks(ctx, "v1", []generated.InsertTrackParams{track("", 1, "chapter"), track("", 2, "unseeded")})
 	})
 	if err == nil {
 		t.Fatal("replaced a tracklist with a track naming an unseeded source")
 	}
 
-	tracks, err := st.Queries.ListTracks(ctx, "v1")
+	tracks, err := st.Reads.ListTracks(ctx, "v1")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -232,32 +141,15 @@ func TestAFailedReplacementKeepsThePreviousTracklist(t *testing.T) {
 	}
 }
 
-func TestAFailedTransactionLeavesNothingBehind(t *testing.T) {
-	ctx := context.Background()
-	st, _ := open(t)
-	err := st.InTx(ctx, func(tx *Tx) error {
-		if err := tx.SeedVideo(ctx, video("v1")); err != nil {
-			return err
-		}
-		return tx.InsertTrack(ctx, track("missing", 1, "chapter"))
-	})
-	if err == nil {
-		t.Fatal("the transaction committed a track for a missing video")
-	}
-	if n := countVideos(t, st); n != 0 {
-		t.Fatalf("videos after a rolled-back transaction = %d, want 0", n)
-	}
-}
-
 func TestAReadTransactionReadsOneSnapshot(t *testing.T) {
 	ctx := context.Background()
-	st, _ := open(t)
+	st := open(t)
 	err := st.InReadTx(ctx, func(q *generated.Queries) error {
 		before, err := q.CountVideos(ctx)
 		if err != nil {
 			return err
 		}
-		if err := st.Queries.SeedVideo(ctx, video("v1")); err != nil {
+		if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.SeedVideo(ctx, video("v1")) }); err != nil {
 			return err
 		}
 		after, err := q.CountVideos(ctx)
@@ -277,81 +169,121 @@ func TestAReadTransactionReadsOneSnapshot(t *testing.T) {
 	}
 }
 
-// A second connection that does not wait for a lock shows whether the
-// transaction holds the write lock before its first write.
-func TestAWriteTransactionHoldsTheWriteLockFromItsStart(t *testing.T) {
+// readOnlyTransaction is the SQLSTATE of a write a read-only transaction
+// refuses.
+const readOnlyTransaction = "25006"
+
+func TestEveryReadHandleRefusesAWrite(t *testing.T) {
 	ctx := context.Background()
-	st, path := open(t)
-	other, err := sql.Open("sqlite", URI(path, "_pragma=foreign_keys(1)&_pragma=busy_timeout(0)"))
-	if err != nil {
-		t.Fatalf("open a second connection: %v", err)
-	}
-	t.Cleanup(func() { _ = other.Close() })
-
-	err = st.InTx(ctx, func(tx *Tx) error {
-		if _, err := tx.CountVideos(ctx); err != nil {
-			return err
+	st := open(t)
+	for name, write := range map[string]func() error{
+		"a read transaction": func() error {
+			return st.InReadTx(ctx, func(q *generated.Queries) error { return q.SeedVideo(ctx, video("v1")) })
+		},
+		"a plain read": func() error { return st.Reads.SeedVideo(ctx, video("v1")) },
+	} {
+		var refused *pgconn.PgError
+		if err := write(); !errors.As(err, &refused) || refused.Code != readOnlyTransaction {
+			t.Errorf("a write through %s = %v, want SQLSTATE %s", name, err, readOnlyTransaction)
 		}
-		if err := generated.New(other).SeedVideo(ctx, video("v2")); sqliteCode(err) != sqlite3.SQLITE_BUSY {
-			t.Errorf("another connection's write while a write transaction was open = %v, want SQLITE_BUSY", err)
-		}
-		return tx.SeedVideo(ctx, video("v1"))
-	})
-	if err != nil {
-		t.Fatalf("a transaction that read before it wrote: %v", err)
-	}
-	if n := countVideos(t, st); n != 1 {
-		t.Fatalf("videos = %d, want the transaction's 1", n)
-	}
-}
-
-// sqliteCode is the primary SQLite result code err carries, or -1 when it
-// carries none.
-func sqliteCode(err error) int {
-	var se *sqlite.Error
-	if !errors.As(err, &se) {
-		return -1
-	}
-	return se.Code() & 0xff
-}
-
-func TestAReadTransactionRefusesAWrite(t *testing.T) {
-	ctx := context.Background()
-	st, _ := open(t)
-
-	err := st.InReadTx(ctx, func(q *generated.Queries) error {
-		return q.SeedVideo(ctx, video("v1"))
-	})
-	if sqliteCode(err) != sqlite3.SQLITE_READONLY {
-		t.Fatalf("a write inside a read transaction = %v, want SQLITE_READONLY", err)
 	}
 	if n := countVideos(t, st); n != 0 {
-		t.Fatalf("videos = %d, want none from the refused write", n)
+		t.Fatalf("videos = %d, want none from the refused writes", n)
+	}
+}
+
+// A write transaction waits for the one before it to end, so one that reads
+// before it writes never meets a row another changed in between.
+func TestAWriteTransactionWaitsForTheOneBeforeIt(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	held, release := make(chan struct{}), make(chan struct{})
+	first := make(chan error, 1)
+	go func() {
+		first <- st.InTx(ctx, func(tx *store.Tx) error {
+			close(held)
+			<-release
+			return tx.SeedVideo(ctx, video("v1"))
+		})
+	}()
+	<-held
+
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	err := st.InTx(short, func(tx *store.Tx) error { return tx.SeedVideo(short, video("v2")) })
+	if !errors.Is(err, context.DeadlineExceeded) && !pgconn.Timeout(err) {
+		t.Errorf("a write transaction beside an open one = %v, want it to wait until its context ended", err)
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatalf("the first transaction: %v", err)
+	}
+	if n := countVideos(t, st); n != 1 {
+		t.Fatalf("videos = %d, want the first transaction's 1", n)
+	}
+}
+
+// Only one server holds a store. A second waits, hearing who holds it, and
+// takes it once the first lets it go.
+func TestASecondServerWaitsForTheFirstToLetTheStoreGo(t *testing.T) {
+	ctx := context.Background()
+	login := storetest.Login(t)
+	first, err := store.TakeServerLock(ctx, login, "first server", func(string) { t.Error("the first server waited on an unheld lock") })
+	if err != nil {
+		t.Fatalf("the first server's lock: %v", err)
+	}
+
+	heard := make(chan string, 1)
+	second := make(chan error, 1)
+	go func() {
+		lock, err := store.TakeServerLock(ctx, login, "second server", func(heldBy string) { heard <- heldBy })
+		if err == nil {
+			lock.Release()
+		}
+		second <- err
+	}()
+	select {
+	case heldBy := <-heard:
+		if heldBy != "first server" {
+			t.Errorf("the second server heard the lock held by %q, want the first server", heldBy)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the second server never heard that the lock was held")
+	}
+	select {
+	case err := <-second:
+		t.Fatalf("the second server took the lock the first holds: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	first.Release()
+	if err := <-second; err != nil {
+		t.Fatalf("the second server once the first let go: %v", err)
 	}
 }
 
 // A play takes the next handle past every handle a deleted play held, and a
-// repeated id takes none. A binary older than deleted_plays numbers handles
-// from plays alone, so while one runs it can give a deleted play's handle out
-// again, and the play that took it is still deleted once this code is back.
+// repeated id takes none.
 func TestPlaysTakeHandlesPastEveryDeletedOneAndARepeatTakesNone(t *testing.T) {
 	ctx := context.Background()
-	st, _ := open(t)
-	if err := st.Queries.SeedVideo(ctx, video("v1")); err != nil {
+	st := open(t)
+	if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.SeedVideo(ctx, video("v1")) }); err != nil {
 		t.Fatalf("seed video: %v", err)
 	}
 	insert := func(id string) {
 		t.Helper()
-		if _, err := st.Queries.InsertPlay(ctx, generated.InsertPlayParams{PlayID: id, VideoID: "v1", PlayedTs: "2026-09-01T10:00:00Z"}); err != nil {
+		if err := st.InTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.InsertPlay(ctx, generated.InsertPlayParams{PlayID: id, VideoID: "v1", PlayedTs: store.Time(time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC))})
+			return err
+		}); err != nil {
 			t.Fatalf("insert %s: %v", id, err)
 		}
 	}
 	remove := func(id string) {
 		t.Helper()
-		if err := st.Queries.KeepDeletedPlay(ctx, id); err != nil {
+		if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.KeepDeletedPlay(ctx, id) }); err != nil {
 			t.Fatalf("keep deleted play %s: %v", id, err)
 		}
-		if err := st.Queries.DeletePlay(ctx, id); err != nil {
+		if err := st.InTx(ctx, func(tx *store.Tx) error { return tx.DeletePlay(ctx, id) }); err != nil {
 			t.Fatalf("delete %s: %v", id, err)
 		}
 	}
@@ -361,39 +293,18 @@ func TestPlaysTakeHandlesPastEveryDeletedOneAndARepeatTakesNone(t *testing.T) {
 	remove("p3")
 	insert("p4")
 	remove("p4")
-	if _, err := st.writer.ExecContext(ctx,
-		`INSERT INTO plays (play_id, handle, video_id, played_ts) SELECT 'p5', max(handle) + 1, 'v1', '2026-09-01T10:00:00Z' FROM plays`); err != nil {
-		t.Fatalf("insert p5 as an older binary numbers it: %v", err)
-	}
-	remove("p5")
 	insert("p6")
 	for id, want := range map[string]int64{"p1": 1, "p2": 2, "p6": 5} {
-		if got, err := st.Queries.GetPlay(ctx, id); err != nil || got.Handle != want {
+		if got, err := st.Reads.GetPlay(ctx, id); err != nil || got.Handle != want {
 			t.Errorf("%s handle = %d, %v, want %d", id, got.Handle, err, want)
 		}
 	}
 }
 
-func TestAPlayTimeNotInUTCToTheSecondIsRefused(t *testing.T) {
-	ctx := context.Background()
-	st, _ := open(t)
-	if err := st.Queries.SeedVideo(ctx, video("v1")); err != nil {
-		t.Fatalf("seed video: %v", err)
-	}
-	for _, ts := range []string{"2026-09-01T10:00:00.5Z", "2026-09-01T10:00:00+02:00", "2026-09-01 10:00:00", "2026-09-01T10:00:00z"} {
-		if _, err := st.Queries.InsertPlay(ctx, generated.InsertPlayParams{PlayID: ts, VideoID: "v1", PlayedTs: ts}); err == nil {
-			t.Errorf("a play at %q was stored", ts)
-		}
-	}
-	if _, err := st.Queries.InsertPlay(ctx, generated.InsertPlayParams{PlayID: "p", VideoID: "v1", PlayedTs: "2026-09-01T10:00:00Z"}); err != nil {
-		t.Fatalf("a play at 2026-09-01T10:00:00Z: %v", err)
-	}
-}
-
-func replace(t *testing.T, st *Store, tracks ...generated.InsertTrackParams) {
+func replace(t *testing.T, st *store.Store, tracks ...generated.InsertTrackParams) {
 	t.Helper()
 	ctx := context.Background()
-	err := st.InTx(ctx, func(tx *Tx) error {
+	err := st.InTx(ctx, func(tx *store.Tx) error {
 		return tx.ReplaceTracks(ctx, "v1", tracks)
 	})
 	if err != nil {

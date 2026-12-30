@@ -1,6 +1,6 @@
 -- name: UpsertTrackSource :exec
 INSERT INTO track_sources (source, label, description)
-VALUES (?, ?, ?)
+VALUES ($1, $2, $3)
 ON CONFLICT (source) DO UPDATE SET
     label = excluded.label,
     description = excluded.description;
@@ -12,7 +12,7 @@ ON CONFLICT (source) DO UPDATE SET
 INSERT INTO videos (
     video_id, title, channel_title, duration_seconds, description, upload_date, is_unavailable, enriched_ts
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (video_id) DO UPDATE SET
     title = excluded.title,
     channel_title = excluded.channel_title,
@@ -33,15 +33,15 @@ SELECT
     is_unavailable,
     enriched_ts
 FROM videos
-WHERE video_id = ?;
+WHERE video_id = $1;
 
 -- name: DeleteTracks :exec
 DELETE FROM tracks
-WHERE video_id = ?;
+WHERE video_id = $1;
 
 -- name: InsertTrack :exec
 INSERT INTO tracks (video_id, position, start_seconds, end_seconds, artist, title, raw_text, source)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
 
 -- name: ListTracks :many
 SELECT
@@ -55,7 +55,7 @@ SELECT
     raw_text,
     source
 FROM tracks
-WHERE video_id = ?
+WHERE video_id = $1
 ORDER BY position;
 
 -- name: ListTrackTexts :many
@@ -69,7 +69,7 @@ SELECT
     raw_text,
     source
 FROM tracks
-ORDER BY video_id, position;
+ORDER BY video_id COLLATE "C", position;
 
 -- name: SetTrackArtistAndTitle :exec
 UPDATE tracks SET artist = sqlc.narg(artist), title = sqlc.arg(title)
@@ -77,7 +77,7 @@ WHERE track_id = sqlc.arg(track_id);
 
 -- name: UpsertEnrichFailure :exec
 INSERT INTO enrich_failures (video_id, attempted_ts, reason, attempts, retry_ts)
-VALUES (?, ?, ?, ?, ?)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (video_id) DO UPDATE SET
     attempted_ts = excluded.attempted_ts,
     reason = excluded.reason,
@@ -92,11 +92,11 @@ SELECT
     attempts,
     retry_ts
 FROM enrich_failures
-WHERE video_id = ?;
+WHERE video_id = $1;
 
 -- name: DeleteEnrichFailure :exec
 DELETE FROM enrich_failures
-WHERE video_id = ?;
+WHERE video_id = $1;
 
 -- name: ListEnrichFailuresHeld :many
 -- Every video enrichment has stopped reading, with why and when it last tried,
@@ -141,7 +141,7 @@ FROM videos AS v
 INNER JOIN playlist_entries AS pe ON v.video_id = pe.video_id
 LEFT JOIN enrich_failures AS f ON v.video_id = f.video_id
 WHERE
-    v.is_unavailable = 0
+    NOT v.is_unavailable
     AND NOT EXISTS (SELECT 1 FROM tracks AS t WHERE t.video_id = v.video_id)
     AND (
         (v.enriched_ts IS NULL AND f.video_id IS NULL)
@@ -149,7 +149,7 @@ WHERE
     )
 GROUP BY v.video_id
 ORDER BY max(pe.entry_id) DESC
-LIMIT sqlc.arg(max_videos);
+LIMIT sqlc.arg(max_videos)::BIGINT;
 
 -- name: SetVideoEnrichment :execrows
 -- Stores what a full read of a video reports that a playlist read does not, and
@@ -172,10 +172,10 @@ WHERE video_id = sqlc.arg(video_id);
 SELECT v.video_id
 FROM videos AS v
 INNER JOIN playlist_entries AS pe ON v.video_id = pe.video_id
-WHERE v.duration_seconds IS NULL AND v.is_unavailable = 0
+WHERE v.duration_seconds IS NULL AND NOT v.is_unavailable
 GROUP BY v.video_id
 ORDER BY max(pe.entry_id) DESC
-LIMIT sqlc.arg(max_rows);
+LIMIT sqlc.arg(max_rows)::BIGINT;
 
 -- name: SetVideoLength :exec
 -- Stores the length of a video the store holds none for.
@@ -191,7 +191,7 @@ SELECT
     video_id,
     is_unavailable
 FROM videos
-WHERE video_id IN (sqlc.slice(video_ids));
+WHERE video_id = ANY(sqlc.arg(video_ids)::TEXT []);
 
 -- name: CountTracks :one
 SELECT count(*) FROM tracks;
@@ -203,23 +203,23 @@ SELECT count(*) FROM enrich_failures;
 -- Sets what a playlist read reports for a video that plays, and leaves every
 -- column enrichment writes as it is.
 INSERT INTO videos (video_id, title, channel_title, is_unavailable)
-VALUES (?, ?, ?, 0)
+VALUES ($1, $2, $3, FALSE)
 ON CONFLICT (video_id) DO UPDATE SET
     title = excluded.title,
     channel_title = excluded.channel_title,
-    is_unavailable = 0;
+    is_unavailable = FALSE;
 
 -- name: UpsertUnavailableVideo :exec
 -- Records a video a playlist read reports private or deleted. A stored video
 -- keeps its title and channel, which YouTube no longer reports.
 INSERT INTO videos (video_id, title, channel_title, is_unavailable)
-VALUES (?, ?, '', 1)
+VALUES ($1, $2, '', TRUE)
 ON CONFLICT (video_id) DO UPDATE SET
-    is_unavailable = 1;
+    is_unavailable = TRUE;
 
 -- name: UpsertPlaylist :exec
 INSERT INTO playlists (playlist_id, title, description, privacy)
-VALUES (?, ?, ?, ?)
+VALUES ($1, $2, $3, $4)
 ON CONFLICT (playlist_id) DO UPDATE SET
     title = excluded.title,
     description = excluded.description,
@@ -235,7 +235,7 @@ WHERE playlist_id = sqlc.arg(playlist_id);
 
 -- name: UpsertPlaylistPrivacy :exec
 INSERT INTO playlist_privacies (privacy, label, description)
-VALUES (?, ?, ?)
+VALUES ($1, $2, $3)
 ON CONFLICT (privacy) DO UPDATE SET
     label = excluded.label,
     description = excluded.description;
@@ -251,11 +251,11 @@ SELECT
     unanswered_write_id,
     refused_write_id
 FROM playlists
-WHERE playlist_id = ?;
+WHERE playlist_id = $1;
 
 -- name: ListPlaylistIDs :many
 SELECT playlist_id FROM playlists
-ORDER BY playlist_id;
+ORDER BY playlist_id COLLATE "C";
 
 -- name: ListVideoReferences :many
 -- Every stored video by the two things a request can name it with.
@@ -263,7 +263,7 @@ SELECT
     video_id,
     title
 FROM videos
-ORDER BY video_id;
+ORDER BY video_id COLLATE "C";
 
 -- name: ListPlaylistReferences :many
 -- Every stored playlist by the two things a request can name it with.
@@ -271,11 +271,11 @@ SELECT
     playlist_id,
     title
 FROM playlists
-ORDER BY playlist_id;
+ORDER BY playlist_id COLLATE "C";
 
 -- name: DeletePlaylist :exec
 DELETE FROM playlists
-WHERE playlist_id = ?;
+WHERE playlist_id = $1;
 
 -- name: GetPlaylistState :one
 -- The revision of the server's order of a playlist, how YouTube orders it, the
@@ -286,7 +286,7 @@ SELECT
     unanswered_write_id,
     refused_write_id
 FROM playlists
-WHERE playlist_id = ?;
+WHERE playlist_id = $1;
 
 -- name: BumpRevision :execrows
 -- Counts a change to the server's order of a playlist, and changes nothing
@@ -314,14 +314,14 @@ SELECT
     read_ts,
     read_item_count
 FROM playlists
-ORDER BY read_ts IS NOT NULL, read_ts, playlist_id;
+ORDER BY read_ts ASC NULLS FIRST, playlist_id COLLATE "C";
 
 -- name: CountPlaylistPages :one
 -- How many playlists the store holds, and how many pages of 50 a read of every
 -- one's items takes, an empty playlist taking one.
 SELECT
-    CAST(count(*) AS INTEGER) AS playlists,
-    CAST(coalesce(sum(max(1, (counted.entries + 49) / 50)), 0) AS INTEGER) AS pages
+    CAST(count(*) AS BIGINT) AS playlists,
+    CAST(coalesce(sum(greatest(1, (counted.entries + 49) / 50)), 0) AS BIGINT) AS pages
 FROM (
     SELECT count(pe.entry_id) AS entries
     FROM playlists AS p
@@ -343,7 +343,7 @@ WHERE playlist_id = sqlc.arg(playlist_id);
 
 -- name: UpsertPlaylistSort :exec
 INSERT INTO playlist_sorts (sort, label, description)
-VALUES (?, ?, ?)
+VALUES ($1, $2, $3)
 ON CONFLICT (sort) DO UPDATE SET
     label = excluded.label,
     description = excluded.description;
@@ -355,17 +355,24 @@ SELECT
     video_id,
     item_id
 FROM playlist_entries
-WHERE playlist_id = ?
+WHERE playlist_id = $1
 ORDER BY position;
 
 -- name: DeleteEntries :exec
 DELETE FROM playlist_entries
-WHERE playlist_id = ?;
+WHERE playlist_id = $1;
 
 -- name: InsertEntry :exec
 -- Inserts an entry under entry_id, or under a new id when entry_id is NULL.
+-- An explicit NULL takes no identity default, so the new id is the sequence's.
 INSERT INTO playlist_entries (entry_id, playlist_id, position, video_id, item_id)
-VALUES (sqlc.narg(entry_id), sqlc.arg(playlist_id), sqlc.arg(position), sqlc.arg(video_id), sqlc.narg(item_id));
+VALUES (
+    coalesce(sqlc.narg(entry_id)::BIGINT, nextval(pg_get_serial_sequence('playlist_entries', 'entry_id'))),
+    sqlc.arg(playlist_id),
+    sqlc.arg(position),
+    sqlc.arg(video_id),
+    sqlc.narg(item_id)
+);
 
 -- name: SetEntryItem :execrows
 -- Records the YouTube item an entry is held in, and changes nothing when no
@@ -381,7 +388,7 @@ SELECT
     video_id,
     is_placed
 FROM base_items
-WHERE playlist_id = ?
+WHERE playlist_id = $1
 ORDER BY position;
 
 -- name: DeleteBaseSpan :exec
@@ -392,31 +399,32 @@ WHERE playlist_id = sqlc.arg(playlist_id) AND position >= sqlc.arg(from_position
 
 -- name: ParkBaseTail :exec
 -- Moves a playlist's base items from from_position on to negative positions,
--- each its own, in reverse order. SQLite checks UNIQUE (playlist_id, position)
--- row by row, so shifting the items in place could collide midway.
+-- each its own, in reverse order. Postgres checks a UNIQUE constraint that is
+-- not deferrable row by row, so shifting the items in place could collide
+-- midway.
 UPDATE base_items SET position = -1 - position
 WHERE playlist_id = sqlc.arg(playlist_id) AND position >= sqlc.arg(from_position);
 
 -- name: PlaceParkedBaseTail :exec
 -- Moves the base items ParkBaseTail parked back to their positions, each moved
 -- by shift.
-UPDATE base_items SET position = CAST(sqlc.arg(shift) AS INTEGER) - 1 - position
+UPDATE base_items SET position = CAST(sqlc.arg(shift) AS BIGINT) - 1 - position
 WHERE playlist_id = sqlc.arg(playlist_id) AND position < 0;
 
 -- name: InsertBaseItem :exec
 INSERT INTO base_items (item_id, playlist_id, position, video_id, is_placed)
-VALUES (?, ?, ?, ?, ?);
+VALUES ($1, $2, $3, $4, $5);
 
 -- name: UpsertSyncOutcome :exec
 INSERT INTO sync_outcomes (outcome, label, description)
-VALUES (?, ?, ?)
+VALUES ($1, $2, $3)
 ON CONFLICT (outcome) DO UPDATE SET
     label = excluded.label,
     description = excluded.description;
 
 -- name: UpsertSyncStage :exec
 INSERT INTO sync_stages (stage, description)
-VALUES (?, ?)
+VALUES ($1, $2)
 ON CONFLICT (stage) DO UPDATE SET description = excluded.description;
 
 -- name: InsertSyncRun :one
@@ -426,12 +434,12 @@ INSERT INTO sync_runs (
     video_reads, videos_enriched, tracks_found, videos_unreadable, is_rate_limited,
     is_enrichment_paused, probe_misses
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 RETURNING run_id;
 
 -- name: InsertSyncFailure :exec
 INSERT INTO sync_failures (run_id, playlist_id, video_id, error, stage)
-VALUES (?, ?, ?, ?, ?);
+VALUES ($1, $2, $3, $4, $5);
 
 -- name: RecordVideoReadStarted :exec
 -- Records that enrichment is about to send a read of the video.
@@ -442,8 +450,9 @@ ON CONFLICT (latest_id) DO UPDATE SET
     started_ts = excluded.started_ts;
 
 -- name: LatestVideoReadStarted :one
--- When enrichment last began a read of a video, and empty when it never has.
-SELECT CAST(coalesce(max(started_ts), '') AS TEXT) AS started_ts FROM latest_video_read;
+-- When enrichment last began a read of a video, and no row when it never has.
+SELECT started_ts FROM latest_video_read
+WHERE latest_id = 1;
 
 -- name: LatestYtdlpPause :one
 -- The pause of yt-dlp reads that ends last.
@@ -458,28 +467,28 @@ LIMIT 1;
 
 -- name: InsertYtdlpPause :exec
 INSERT INTO ytdlp_pauses (paused_ts, until_ts, cause, error)
-VALUES (?, ?, ?, ?);
+VALUES ($1, $2, $3, $4);
 
 -- name: InsertServiceCall :exec
 INSERT INTO youtube_service_calls (client_id, method, sent_ts, quota_date, requests, units, error)
-VALUES (?, ?, ?, ?, ?, ?, ?);
+VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: SumServiceCallUnits :many
 -- The units each service client's calls on quota_date cost.
 SELECT
     client_id,
-    CAST(sum(units) AS INTEGER) AS units
+    CAST(sum(units) AS BIGINT) AS units
 FROM youtube_service_calls
-WHERE quota_date = ?
+WHERE quota_date = $1
 GROUP BY client_id
-ORDER BY client_id;
+ORDER BY client_id COLLATE "C";
 
 -- name: SumRunsSince :one
 -- The tracklist reads and the probe misses of the runs that finished after
 -- since.
 SELECT
-    CAST(coalesce(sum(video_reads), 0) AS INTEGER) AS video_reads,
-    CAST(coalesce(sum(probe_misses), 0) AS INTEGER) AS probe_misses
+    CAST(coalesce(sum(video_reads), 0) AS BIGINT) AS video_reads,
+    CAST(coalesce(sum(probe_misses), 0) AS BIGINT) AS probe_misses
 FROM sync_runs
 WHERE finished_ts > sqlc.arg(since);
 
@@ -508,7 +517,7 @@ SELECT
     is_enrichment_paused,
     probe_misses
 FROM sync_runs
-WHERE run_id = ?;
+WHERE run_id = $1;
 
 -- name: ListSyncFailures :many
 SELECT
@@ -519,26 +528,27 @@ SELECT
     video_id,
     stage
 FROM sync_failures
-WHERE run_id = ?
+WHERE run_id = $1
 ORDER BY sync_failure_id;
 
 -- name: CountQuotaSpentRuns :one
 -- How many runs on quota_date ended on YouTube's quota refusal.
 SELECT count(*) FROM sync_runs
-WHERE quota_date = ? AND outcome = 'quota_spent';
+WHERE quota_date = $1 AND outcome = 'quota_spent';
 
 -- name: ListPlaylistSummaries :many
 -- Each playlist with how many items it holds, how many of those hold an
 -- unavailable video, and how many hold a video enrichment has read, in no
--- order. Names sort by Unicode collation, and SQLite's NOCASE folds only ASCII.
+-- order. Names sort by Unicode collation in Go, because a database collation
+-- differs from one server's locale to the next.
 SELECT
     p.playlist_id,
     p.title,
     p.description,
     p.privacy,
-    CAST(count(pe.entry_id) AS INTEGER) AS item_count,
-    CAST(coalesce(sum(v.is_unavailable), 0) AS INTEGER) AS unavailable_count,
-    CAST(count(v.enriched_ts) AS INTEGER) AS enriched_count
+    CAST(count(pe.entry_id) AS BIGINT) AS item_count,
+    CAST(count(*) FILTER (WHERE v.is_unavailable) AS BIGINT) AS unavailable_count,
+    CAST(count(v.enriched_ts) AS BIGINT) AS enriched_count
 FROM playlists AS p
 LEFT JOIN playlist_entries AS pe ON p.playlist_id = pe.playlist_id
 LEFT JOIN videos AS v ON pe.video_id = v.video_id
@@ -551,13 +561,13 @@ SELECT
     p.title,
     p.description,
     p.privacy,
-    CAST(count(pe.entry_id) AS INTEGER) AS item_count,
-    CAST(coalesce(sum(v.is_unavailable), 0) AS INTEGER) AS unavailable_count,
-    CAST(count(v.enriched_ts) AS INTEGER) AS enriched_count
+    CAST(count(pe.entry_id) AS BIGINT) AS item_count,
+    CAST(count(*) FILTER (WHERE v.is_unavailable) AS BIGINT) AS unavailable_count,
+    CAST(count(v.enriched_ts) AS BIGINT) AS enriched_count
 FROM playlists AS p
 LEFT JOIN playlist_entries AS pe ON p.playlist_id = pe.playlist_id
 LEFT JOIN videos AS v ON pe.video_id = v.video_id
-WHERE p.playlist_id = ?
+WHERE p.playlist_id = $1
 GROUP BY p.playlist_id;
 
 -- name: ListPlaylistEntries :many
@@ -574,10 +584,10 @@ SELECT
     v.upload_date,
     v.is_unavailable,
     v.enriched_ts,
-    CAST((SELECT count(*) FROM tracks AS t WHERE t.video_id = v.video_id) AS INTEGER) AS track_count
+    CAST((SELECT count(*) FROM tracks AS t WHERE t.video_id = v.video_id) AS BIGINT) AS track_count
 FROM playlist_entries AS pe
 INNER JOIN videos AS v ON pe.video_id = v.video_id
-WHERE pe.playlist_id = ?
+WHERE pe.playlist_id = $1
 ORDER BY pe.position;
 
 -- name: ListLibraryVideos :many
@@ -591,19 +601,19 @@ SELECT
     v.duration_seconds,
     v.upload_date,
     v.enriched_ts,
-    CAST((SELECT count(*) FROM tracks AS t WHERE t.video_id = v.video_id) AS INTEGER) AS track_count
+    CAST((SELECT count(*) FROM tracks AS t WHERE t.video_id = v.video_id) AS BIGINT) AS track_count
 FROM videos AS v
 WHERE
-    v.is_unavailable = 0
+    NOT v.is_unavailable
     AND EXISTS (
         SELECT 1 FROM playlist_entries AS pe
         WHERE
             pe.video_id = v.video_id
             AND (CAST(sqlc.narg(playlist_id) AS TEXT) IS NULL OR pe.playlist_id = sqlc.narg(playlist_id))
     )
-    AND (CAST(sqlc.narg(min_seconds) AS INTEGER) IS NULL OR v.duration_seconds >= sqlc.narg(min_seconds))
-    AND (CAST(sqlc.narg(max_seconds) AS INTEGER) IS NULL OR v.duration_seconds <= sqlc.narg(max_seconds))
-ORDER BY v.video_id;
+    AND (CAST(sqlc.narg(min_seconds) AS BIGINT) IS NULL OR v.duration_seconds >= sqlc.narg(min_seconds))
+    AND (CAST(sqlc.narg(max_seconds) AS BIGINT) IS NULL OR v.duration_seconds <= sqlc.narg(max_seconds))
+ORDER BY v.video_id COLLATE "C";
 
 -- name: ListVideoArtists :many
 -- Every video's artists, with how many of its tracks name each, in no order.
@@ -612,7 +622,7 @@ ORDER BY v.video_id;
 SELECT
     video_id,
     artist,
-    CAST(count(*) AS INTEGER) AS appearances
+    CAST(count(*) AS BIGINT) AS appearances
 FROM tracks
 WHERE artist IS NOT NULL AND artist != ''
 GROUP BY video_id, artist;
@@ -622,10 +632,10 @@ GROUP BY video_id, artist;
 SELECT
     video_id,
     artist,
-    CAST(count(*) AS INTEGER) AS appearances
+    CAST(count(*) AS BIGINT) AS appearances
 FROM tracks
 WHERE
-    video_id = ?
+    video_id = $1
     AND artist IS NOT NULL AND artist != ''
 GROUP BY video_id, artist;
 
@@ -634,10 +644,10 @@ GROUP BY video_id, artist;
 SELECT
     video_id,
     artist,
-    CAST(count(*) AS INTEGER) AS appearances
+    CAST(count(*) AS BIGINT) AS appearances
 FROM tracks
 WHERE
-    video_id IN (sqlc.slice(video_ids))
+    video_id = ANY(sqlc.arg(video_ids)::TEXT [])
     AND artist IS NOT NULL AND artist != ''
 GROUP BY video_id, artist;
 
@@ -658,7 +668,7 @@ SELECT DISTINCT
     p.title
 FROM playlist_entries AS pe
 INNER JOIN playlists AS p ON pe.playlist_id = p.playlist_id
-WHERE pe.video_id = ?;
+WHERE pe.video_id = $1;
 
 -- name: ListPlaylistsOfVideos :many
 -- Every playlist holding each of the videos video_ids names, as
@@ -669,7 +679,7 @@ SELECT DISTINCT
     p.title
 FROM playlist_entries AS pe
 INNER JOIN playlists AS p ON pe.playlist_id = p.playlist_id
-WHERE pe.video_id IN (sqlc.slice(video_ids));
+WHERE pe.video_id = ANY(sqlc.arg(video_ids)::TEXT []);
 
 -- name: InsertPlay :execrows
 -- Records a play under the next handle, past every handle a deleted play
@@ -698,19 +708,19 @@ SELECT EXISTS (
     SELECT 1 FROM deleted_plays AS d
     WHERE
         d.play_id = CAST(sqlc.narg(play_id) AS TEXT)
-        OR d.handle = CAST(sqlc.narg(handle) AS INTEGER)
-        OR substr(d.play_id, -8) = CAST(sqlc.narg(tail) AS TEXT)
+        OR d.handle = CAST(sqlc.narg(handle) AS BIGINT)
+        OR right(d.play_id, 8) = CAST(sqlc.narg(tail) AS TEXT)
 ) AS deleted;
 
 -- name: KeepDeletedPlay :exec
 -- Keeps a play's id and handle, before the play itself is deleted.
 INSERT INTO deleted_plays (play_id, handle)
 SELECT p.play_id, p.handle FROM plays AS p
-WHERE p.play_id = ?;
+WHERE p.play_id = $1;
 
 -- name: DeletePlay :exec
 -- Deletes a play.
-DELETE FROM plays WHERE play_id = ?;
+DELETE FROM plays WHERE play_id = $1;
 
 -- name: GetPlay :one
 -- A play with its video.
@@ -723,7 +733,7 @@ SELECT
     v.channel_title
 FROM plays AS pl
 INNER JOIN videos AS v ON pl.video_id = v.video_id
-WHERE pl.play_id = ?;
+WHERE pl.play_id = $1;
 
 -- name: GetPlayByHandle :one
 -- The play with the handle, with its video.
@@ -736,7 +746,7 @@ SELECT
     v.channel_title
 FROM plays AS pl
 INNER JOIN videos AS v ON pl.video_id = v.video_id
-WHERE pl.handle = ?;
+WHERE pl.handle = $1;
 
 -- name: ListPlaysByTail :many
 -- Every play whose id ends with the eight characters tail, with its video.
@@ -749,7 +759,7 @@ SELECT
     v.channel_title
 FROM plays AS pl
 INNER JOIN videos AS v ON pl.video_id = v.video_id
-WHERE substr(pl.play_id, -8) = sqlc.arg(tail)
+WHERE right(pl.play_id, 8) = sqlc.arg(tail)
 ORDER BY pl.handle;
 
 -- name: ListNewestPlays :many
@@ -763,13 +773,13 @@ SELECT
     v.channel_title
 FROM plays AS pl
 INNER JOIN videos AS v ON pl.video_id = v.video_id
-ORDER BY pl.played_ts DESC, pl.play_id DESC
-LIMIT sqlc.arg(max_rows);
+ORDER BY pl.played_ts DESC, pl.play_id COLLATE "C" DESC
+LIMIT sqlc.arg(max_rows)::BIGINT;
 
 -- name: ListPlaysBefore :many
 -- The plays that follow the play at played_ts with the id play_id in the order
 -- newest first, each with its video. The row-value comparison is what lets
--- SQLite seek plays_by_time to the cursor rather than scan to it.
+-- Postgres seek plays_by_time to the cursor rather than scan to it.
 SELECT
     pl.play_id,
     pl.handle,
@@ -779,9 +789,9 @@ SELECT
     v.channel_title
 FROM plays AS pl
 INNER JOIN videos AS v ON pl.video_id = v.video_id
-WHERE (pl.played_ts, pl.play_id) < (sqlc.arg(played_ts), sqlc.arg(play_id))
-ORDER BY pl.played_ts DESC, pl.play_id DESC
-LIMIT sqlc.arg(max_rows);
+WHERE (pl.played_ts, pl.play_id COLLATE "C") < (sqlc.arg(played_ts)::TIMESTAMPTZ, sqlc.arg(play_id)::TEXT)
+ORDER BY pl.played_ts DESC, pl.play_id COLLATE "C" DESC
+LIMIT sqlc.arg(max_rows)::BIGINT;
 
 -- name: ListSuggestions :many
 -- Available videos some playlist holds, or the named playlist when it is not
@@ -792,12 +802,12 @@ SELECT
     v.title,
     v.channel_title,
     v.duration_seconds,
-    CAST(count(pl.play_id) AS INTEGER) AS play_count,
+    CAST(count(pl.play_id) AS BIGINT) AS play_count,
     max(pl.played_ts) AS last_played_ts
 FROM videos AS v
 LEFT JOIN plays AS pl ON v.video_id = pl.video_id
 WHERE
-    v.is_unavailable = 0
+    NOT v.is_unavailable
     AND EXISTS (
         SELECT 1 FROM playlist_entries AS pe
         WHERE
@@ -805,8 +815,8 @@ WHERE
             AND (CAST(sqlc.narg(playlist_id) AS TEXT) IS NULL OR pe.playlist_id = sqlc.narg(playlist_id))
     )
 GROUP BY v.video_id
-ORDER BY max(pl.played_ts) IS NOT NULL, max(pl.played_ts), random()
-LIMIT sqlc.arg(max_rows);
+ORDER BY max(pl.played_ts) ASC NULLS FIRST, random()
+LIMIT sqlc.arg(max_rows)::BIGINT;
 
 -- name: ListNewestSyncRuns :many
 -- The newest runs.
@@ -835,7 +845,7 @@ SELECT
     probe_misses
 FROM sync_runs
 ORDER BY run_id DESC
-LIMIT sqlc.arg(max_rows);
+LIMIT sqlc.arg(max_rows)::BIGINT;
 
 -- name: ListSyncRunsBefore :many
 -- The runs before the run run_id, newest first.
@@ -865,7 +875,7 @@ SELECT
 FROM sync_runs
 WHERE run_id < sqlc.arg(run_id)
 ORDER BY run_id DESC
-LIMIT sqlc.arg(max_rows);
+LIMIT sqlc.arg(max_rows)::BIGINT;
 
 -- name: ListSyncFailuresBetween :many
 -- The failures of every run from first_run_id to last_run_id, both included.
@@ -905,7 +915,7 @@ SELECT
     is_enrichment_paused,
     probe_misses
 FROM sync_runs
-WHERE outcome = ?
+WHERE outcome = $1
 ORDER BY run_id DESC
 LIMIT 1;
 
@@ -914,42 +924,42 @@ LIMIT 1;
 -- unavailable, how many enrichment has read and how many hold a track, tracks
 -- and plays the store holds.
 SELECT
-    CAST((SELECT count(*) FROM playlists) AS INTEGER) AS playlists,
+    CAST((SELECT count(*) FROM playlists) AS BIGINT) AS playlists,
     CAST((
         SELECT count(*) FROM videos AS v
         WHERE EXISTS (SELECT 1 FROM playlist_entries AS pe WHERE pe.video_id = v.video_id)
-    ) AS INTEGER) AS videos,
+    ) AS BIGINT) AS videos,
     CAST((
         SELECT count(*) FROM videos AS v
         WHERE
-            v.is_unavailable = 1
+            v.is_unavailable
             AND EXISTS (SELECT 1 FROM playlist_entries AS pe WHERE pe.video_id = v.video_id)
-    ) AS INTEGER) AS unavailable_videos,
+    ) AS BIGINT) AS unavailable_videos,
     CAST((
         SELECT count(*) FROM videos AS v
         WHERE
             v.enriched_ts IS NOT NULL
             AND EXISTS (SELECT 1 FROM playlist_entries AS pe WHERE pe.video_id = v.video_id)
-    ) AS INTEGER) AS enriched_videos,
+    ) AS BIGINT) AS enriched_videos,
     CAST((
         SELECT count(*) FROM videos AS v
         WHERE
             EXISTS (SELECT 1 FROM tracks AS t WHERE t.video_id = v.video_id)
             AND EXISTS (SELECT 1 FROM playlist_entries AS pe WHERE pe.video_id = v.video_id)
-    ) AS INTEGER) AS videos_with_tracklist,
-    CAST((SELECT count(*) FROM tracks) AS INTEGER) AS tracks,
-    CAST((SELECT count(*) FROM plays) AS INTEGER) AS plays;
+    ) AS BIGINT) AS videos_with_tracklist,
+    CAST((SELECT count(*) FROM tracks) AS BIGINT) AS tracks,
+    CAST((SELECT count(*) FROM plays) AS BIGINT) AS plays;
 
 -- name: UpsertYouTubeWriteMethod :exec
 INSERT INTO youtube_write_methods (method, label, description)
-VALUES (?, ?, ?)
+VALUES ($1, $2, $3)
 ON CONFLICT (method) DO UPDATE SET
     label = excluded.label,
     description = excluded.description;
 
 -- name: UpsertYouTubeWriteOutcome :exec
 INSERT INTO youtube_write_outcomes (outcome, label, description)
-VALUES (?, ?, ?)
+VALUES ($1, $2, $3)
 ON CONFLICT (outcome) DO UPDATE SET
     label = excluded.label,
     description = excluded.description;
@@ -1000,7 +1010,7 @@ SELECT
     units,
     error
 FROM youtube_writes
-WHERE write_id = ?;
+WHERE write_id = $1;
 
 -- name: CountItemWritesAfter :one
 -- How many writes to the items of a playlist settled after after, or were sent
@@ -1009,21 +1019,21 @@ SELECT count(*) FROM youtube_writes
 WHERE
     playlist_id = sqlc.arg(playlist_id)
     AND method IN ('playlistItems.insert', 'playlistItems.update', 'playlistItems.delete')
-    AND coalesce(settled_ts, sent_ts) > sqlc.arg(after);
+    AND coalesce(settled_ts, sent_ts) > sqlc.arg(after)::TIMESTAMPTZ;
 
 -- name: SumWriteUnits :one
 -- The units the writes sent on quota_date cost, and how many of them have not
 -- settled, whose cost is not yet recorded.
 SELECT
-    CAST(coalesce(sum(units), 0) AS INTEGER) AS units,
-    CAST(coalesce(sum(CASE WHEN outcome = 'pending' THEN 1 ELSE 0 END), 0) AS INTEGER) AS pending
+    CAST(coalesce(sum(units), 0) AS BIGINT) AS units,
+    CAST(coalesce(sum(CASE WHEN outcome = 'pending' THEN 1 ELSE 0 END), 0) AS BIGINT) AS pending
 FROM youtube_writes
-WHERE quota_date = ?;
+WHERE quota_date = $1;
 
 -- name: SumRunReadUnits :one
 -- The units the sync runs on quota_date spent reading.
-SELECT CAST(coalesce(sum(units - write_units), 0) AS INTEGER) FROM sync_runs
-WHERE quota_date = ?;
+SELECT CAST(coalesce(sum(units - write_units), 0) AS BIGINT) FROM sync_runs
+WHERE quota_date = $1;
 
 -- name: LatestPlaylistWriteSettledAfter :one
 -- The latest write creating, updating or deleting the playlist that settled
@@ -1070,7 +1080,7 @@ SELECT
     v.channel_title
 FROM ratings AS r
 INNER JOIN videos AS v ON r.video_id = v.video_id
-WHERE r.rating_id = ?;
+WHERE r.rating_id = $1;
 
 -- name: ListRatings :many
 -- Ratings newest first, each with its video: of the video video_id only when
@@ -1091,11 +1101,11 @@ INNER JOIN videos AS v ON r.video_id = v.video_id
 WHERE
     (CAST(sqlc.narg(video_id) AS TEXT) IS NULL OR r.video_id = sqlc.narg(video_id))
     AND (
-        CAST(sqlc.narg(before_ts) AS TEXT) IS NULL
-        OR (r.rated_ts, r.rating_id) < (sqlc.narg(before_ts), sqlc.narg(before_id))
+        CAST(sqlc.narg(before_ts) AS TIMESTAMPTZ) IS NULL
+        OR (r.rated_ts, r.rating_id COLLATE "C") < (sqlc.narg(before_ts)::TIMESTAMPTZ, sqlc.narg(before_id)::TEXT)
     )
-ORDER BY r.rated_ts DESC, r.rating_id DESC
-LIMIT sqlc.arg(max_rows);
+ORDER BY r.rated_ts DESC, r.rating_id COLLATE "C" DESC
+LIMIT sqlc.arg(max_rows)::BIGINT;
 
 -- name: ListRatingsOfVideo :many
 -- Every rating of the video video_id newest first, each with its video.
@@ -1111,8 +1121,8 @@ SELECT
     v.channel_title
 FROM ratings AS r
 INNER JOIN videos AS v ON r.video_id = v.video_id
-WHERE r.video_id = ?
-ORDER BY r.rated_ts DESC, r.rating_id DESC;
+WHERE r.video_id = $1
+ORDER BY r.rated_ts DESC, r.rating_id COLLATE "C" DESC;
 
 -- name: ListRatingTags :many
 -- The tags of every rating, in no order. One video's are ListRatingTagsOfVideo,
@@ -1133,7 +1143,7 @@ SELECT
     rt.tag
 FROM rating_tags AS rt
 INNER JOIN ratings AS r ON rt.rating_id = r.rating_id
-WHERE r.video_id = ?;
+WHERE r.video_id = $1;
 
 -- name: ListTagsOfRatings :many
 -- The tags of the ratings rating_ids names, in no order.
@@ -1143,17 +1153,17 @@ SELECT
     rt.tag
 FROM rating_tags AS rt
 INNER JOIN ratings AS r ON rt.rating_id = r.rating_id
-WHERE rt.rating_id IN (sqlc.slice(rating_ids));
+WHERE rt.rating_id = ANY(sqlc.arg(rating_ids)::TEXT []);
 
 -- name: ListRatingIDsEndingWith :many
 -- The ids of the ratings whose id ends with tail, a rating's whole id included.
 SELECT rating_id FROM ratings
-WHERE substr(rating_id, -length(sqlc.arg(tail))) = sqlc.arg(tail)
-ORDER BY rating_id;
+WHERE right(rating_id, length(sqlc.arg(tail)::TEXT)) = sqlc.arg(tail)::TEXT
+ORDER BY rating_id COLLATE "C";
 
 -- name: DeleteRating :exec
 -- Deletes a rating, and its tags with it.
-DELETE FROM ratings WHERE rating_id = ?;
+DELETE FROM ratings WHERE rating_id = $1;
 
 -- name: ListVideoOpinions :many
 -- Every rated video's likes, dislikes and notes counted, and the messages of
@@ -1162,14 +1172,11 @@ DELETE FROM ratings WHERE rating_id = ?;
 -- cannot be answered from the index.
 SELECT
     r.video_id,
-    CAST(sum(r.kind = 'like') AS INTEGER) AS likes,
-    CAST(sum(r.kind = 'dislike') AS INTEGER) AS dislikes,
-    CAST(sum(r.kind = 'note') AS INTEGER) AS notes,
-    CAST(coalesce(group_concat(r.message, char(10)), '') AS TEXT) AS messages
-FROM (
-    SELECT * FROM ratings
-    ORDER BY rated_ts, rating_id
-) AS r
+    CAST(count(*) FILTER (WHERE r.kind = 'like') AS BIGINT) AS likes,
+    CAST(count(*) FILTER (WHERE r.kind = 'dislike') AS BIGINT) AS dislikes,
+    CAST(count(*) FILTER (WHERE r.kind = 'note') AS BIGINT) AS notes,
+    CAST(coalesce(string_agg(r.message, E'\n' ORDER BY r.rated_ts, r.rating_id COLLATE "C"), '') AS TEXT) AS messages
+FROM ratings AS r
 GROUP BY r.video_id;
 
 -- name: ListOpinionsOfVideo :many
@@ -1177,26 +1184,23 @@ GROUP BY r.video_id;
 -- when it holds no rating.
 SELECT
     r.video_id,
-    CAST(sum(r.kind = 'like') AS INTEGER) AS likes,
-    CAST(sum(r.kind = 'dislike') AS INTEGER) AS dislikes,
-    CAST(sum(r.kind = 'note') AS INTEGER) AS notes,
-    CAST(coalesce(group_concat(r.message, char(10)), '') AS TEXT) AS messages
-FROM (
-    SELECT * FROM ratings
-    WHERE video_id = ?
-    ORDER BY rated_ts, rating_id
-) AS r
+    CAST(count(*) FILTER (WHERE r.kind = 'like') AS BIGINT) AS likes,
+    CAST(count(*) FILTER (WHERE r.kind = 'dislike') AS BIGINT) AS dislikes,
+    CAST(count(*) FILTER (WHERE r.kind = 'note') AS BIGINT) AS notes,
+    CAST(coalesce(string_agg(r.message, E'\n' ORDER BY r.rated_ts, r.rating_id COLLATE "C"), '') AS TEXT) AS messages
+FROM ratings AS r
+WHERE r.video_id = $1
 GROUP BY r.video_id;
 
 -- name: ListTagCounts :many
 -- Every tag with how many videos carry it, most carried first.
 SELECT
     rt.tag,
-    CAST(count(DISTINCT r.video_id) AS INTEGER) AS videos
+    CAST(count(DISTINCT r.video_id) AS BIGINT) AS videos
 FROM rating_tags AS rt
 INNER JOIN ratings AS r ON rt.rating_id = r.rating_id
 GROUP BY rt.tag
-ORDER BY videos DESC, rt.tag;
+ORDER BY videos DESC, rt.tag COLLATE "C";
 
 -- name: GetYouTubeSession :one
 SELECT
@@ -1231,3 +1235,31 @@ UPDATE youtube_session SET
     last_refused_ts = sqlc.arg(read_ts),
     last_error = sqlc.arg(last_error)
 WHERE session_id = 1;
+
+-- name: TakeWriteLock :exec
+-- Waits for every other write transaction to end, and holds the lock until this
+-- one does, so no two write transactions interleave.
+SELECT pg_advisory_xact_lock(sqlc.arg(lock_key)::BIGINT);
+
+-- name: TryServerLock :one
+-- Takes the server lock for this session when no other session holds it.
+SELECT pg_try_advisory_lock(sqlc.arg(lock_key)::BIGINT) AS taken;
+
+-- name: TakeServerLock :exec
+-- Waits until no other session holds the server lock, then holds it for this
+-- session.
+SELECT pg_advisory_lock(sqlc.arg(lock_key)::BIGINT);
+
+-- name: ServerLockHolder :one
+-- The application name of the session holding the server lock. A key of one
+-- bigint is held as its high half in classid and its low half in objid.
+SELECT a.application_name
+FROM pg_catalog.pg_locks AS l
+INNER JOIN pg_catalog.pg_stat_activity AS a ON l.pid = a.pid
+WHERE
+    l.locktype = 'advisory'
+    AND l.granted
+    AND l.objsubid = 1
+    AND l.database = (SELECT d.oid FROM pg_catalog.pg_database AS d WHERE d.datname = current_database())
+    AND ((l.classid::BIGINT << 32) | l.objid::BIGINT) = sqlc.arg(lock_key)::BIGINT
+LIMIT 1;

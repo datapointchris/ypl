@@ -233,7 +233,7 @@ func (f *fixture) doCanceled(method, target, body string) *httptest.ResponseReco
 // written is the store's record of the write numbered id, counting from 1.
 func (f *fixture) written(t *testing.T, id int64) generated.GetYouTubeWriteRow {
 	t.Helper()
-	row, err := f.st.Queries.GetYouTubeWrite(context.Background(), id)
+	row, err := f.st.Reads.GetYouTubeWrite(context.Background(), id)
 	if err != nil {
 		t.Fatalf("write %d: %v", id, err)
 	}
@@ -243,7 +243,7 @@ func (f *fixture) written(t *testing.T, id int64) generated.GetYouTubeWriteRow {
 // assertNoWriteRecorded fails t if the store records any write.
 func (f *fixture) assertNoWriteRecorded(t *testing.T) {
 	t.Helper()
-	if row, err := f.st.Queries.GetYouTubeWrite(context.Background(), 1); err == nil {
+	if row, err := f.st.Reads.GetYouTubeWrite(context.Background(), 1); err == nil {
 		t.Fatalf("the store records write %+v, want none", row)
 	}
 }
@@ -396,7 +396,7 @@ func TestADeleteRemovesThePlaylistAndItsItems(t *testing.T) {
 		t.Errorf("YouTube saw deletes %v, want PLA", f.youtube.deleted)
 	}
 	refused(t, f.get("/api/v1/playlists/PLA"), http.StatusNotFound, wire.CodeNotFound)
-	counts, err := f.st.Queries.CountLibrary(context.Background())
+	counts, err := f.st.Reads.CountLibrary(context.Background())
 	if err != nil || counts.Playlists != 2 {
 		t.Fatalf("playlists = %d, %v, want the other 2", counts.Playlists, err)
 	}
@@ -510,7 +510,7 @@ func TestARenameWhoseReadFailsIsA502ThatWritesNothing(t *testing.T) {
 // caller told only that the write failed would make a second playlist.
 func TestAWriteTheStoreCannotRecordSaysWhatYouTubeDid(t *testing.T) {
 	f := newFixture(t)
-	f.youtube.beforeWrite = func() { _ = f.st.Close() }
+	f.youtube.beforeWrite = func() { f.st.Close() }
 
 	rec := f.do(http.MethodPost, "/api/v1/playlists", `{"title": "Late Night"}`)
 	refused(t, rec, http.StatusInternalServerError, wire.CodeYouTubeWriteUnrecorded)
@@ -619,8 +619,8 @@ func TestEveryServerSideFailureIsLoggedWithItsCode(t *testing.T) {
 		setUp func(*fixture)
 		send  func(*fixture) *httptest.ResponseRecorder
 	}{
-		{wire.CodeInternal, func(f *fixture) { _ = f.st.Close() }, func(f *fixture) *httptest.ResponseRecorder { return f.get("/api/v1/playlists") }},
-		{wire.CodeYouTubeWriteUnrecorded, func(f *fixture) { f.youtube.beforeWrite = func() { _ = f.st.Close() } }, createLateNight},
+		{wire.CodeInternal, func(f *fixture) { f.st.Close() }, func(f *fixture) *httptest.ResponseRecorder { return f.get("/api/v1/playlists") }},
+		{wire.CodeYouTubeWriteUnrecorded, func(f *fixture) { f.youtube.beforeWrite = func() { f.st.Close() } }, createLateNight},
 		{wire.CodeYouTubeWriteFailed, func(f *fixture) { f.youtube.err = errors.New("connection reset") }, createLateNight},
 		{wire.CodeYouTubeReadFailed, func(f *fixture) { f.youtube.readErr = errors.New("connection reset") }, renameAlpha},
 		{wire.CodeYouTubeQuotaSpent, func(f *fixture) { f.youtube.err = spent }, createLateNight},

@@ -40,8 +40,8 @@ const (
 	// rename merges onto, or the write, with the pauses and attempts of an
 	// update YouTube aborts.
 	youtubeTimeout = 15 * time.Second
-	// recordTimeout bounds each store step of a playlist write. SQLite lets a
-	// step wait up to 5 seconds for the write lock.
+	// recordTimeout bounds each store step of a playlist write, the wait
+	// behind other write transactions for the store's write lock included.
 	recordTimeout = 5 * time.Second
 )
 
@@ -277,7 +277,7 @@ func (h *Handlers) currentDetails(w http.ResponseWriter, r *http.Request, id str
 	case written:
 		return youtube.PlaylistDetails{Title: stored.Title, Description: stored.Description}, true
 	case gone:
-		if err := h.store.Queries.DeletePlaylist(ctx, id); err != nil {
+		if err := h.store.InTx(ctx, func(tx *store.Tx) error { return tx.DeletePlaylist(ctx, id) }); err != nil {
 			h.writeInternalError(w, r, err)
 			return youtube.PlaylistDetails{}, false
 		}

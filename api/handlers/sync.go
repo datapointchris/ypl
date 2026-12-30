@@ -281,11 +281,11 @@ func (h *Handlers) syncState(ctx context.Context, q *generated.Queries) (syncSta
 		}
 		state.Pushes = append(state.Pushes, pendingPush{PlaylistID: p.PlaylistID, Title: playlist.Title, Writes: p.Writes, Held: p.Held})
 	}
-	hour, err := q.SumRunsSince(ctx, store.Timestamp(now.Add(-time.Hour)))
+	hour, err := q.SumRunsSince(ctx, store.Time(now.Add(-time.Hour)))
 	if err != nil {
 		return syncState{}, err
 	}
-	day, err := q.SumRunsSince(ctx, store.Timestamp(now.Add(-24*time.Hour)))
+	day, err := q.SumRunsSince(ctx, store.Time(now.Add(-24*time.Hour)))
 	if err != nil {
 		return syncState{}, err
 	}
@@ -298,8 +298,8 @@ func (h *Handlers) syncState(ctx context.Context, q *generated.Queries) (syncSta
 func syncRunFrom(row generated.SyncRun) syncRun {
 	return syncRun{
 		ID:                row.RunID,
-		StartedTs:         row.StartedTs,
-		FinishedTs:        row.FinishedTs,
+		StartedTs:         store.Timestamp(row.StartedTs.Time),
+		FinishedTs:        store.Timestamp(row.FinishedTs.Time),
 		QuotaDate:         row.QuotaDate,
 		Outcome:           row.Outcome,
 		Playlists:         row.Playlists,

@@ -53,7 +53,7 @@ func settledOn(t *testing.T, st *store.Store, f *fakeChannel, playlist youtube.P
 	if videos != f.videos(playlist) || !slices.Equal(ids, f.itemIDs(playlist)) {
 		t.Fatalf("the server holds %q as %v, and YouTube %q as %v", videos, ids, f.videos(playlist), f.itemIDs(playlist))
 	}
-	base, err := store.Base(ctx, st.Queries, string(playlist))
+	base, err := store.Base(ctx, st.Reads, string(playlist))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func settledOn(t *testing.T, st *store.Store, f *fakeChannel, playlist youtube.P
 	for _, item := range base {
 		baseIDs = append(baseIDs, item.ItemID)
 	}
-	state, err := st.Queries.GetPlaylistState(ctx, string(playlist))
+	state, err := st.Reads.GetPlaylistState(ctx, string(playlist))
 	if err != nil || !slices.Equal(baseIDs, f.itemIDs(playlist)) || state.UnansweredWriteID.Valid {
 		t.Fatalf("base %v in state %+v, %v, want YouTube's items %v with no write unanswered", baseIDs, state, err, f.itemIDs(playlist))
 	}
@@ -201,12 +201,12 @@ func TestAnInsertWhoseAnswerIsLostIsNotMadeTwice(t *testing.T) {
 	f.faults[1] = fault{applied: true, err: errors.New("connection reset")}
 
 	report := mustRun(t, ctx, r, store.OutcomePartial)
-	state, err := st.Queries.GetPlaylistState(ctx, "PLA")
+	state, err := st.Reads.GetPlaylistState(ctx, "PLA")
 	if f.videos("PLA") != "abe" || report.Writes != 1 || err != nil || state.UnansweredWriteID != (sql.NullInt64{Int64: 1, Valid: true}) {
 		t.Fatalf("YouTube holds %q after %d writes, state %+v, %v; want abe after one write, write 1 unanswered", f.videos("PLA"), report.Writes, state, err)
 	}
 	_, ids := stored(t, st, "PLA")
-	if row, err := st.Queries.GetYouTubeWrite(ctx, 1); err != nil || row.Outcome != store.WriteUnanswered || row.VideoID.String != "e" || row.Position.Int64 != 2 || !row.EntryID.Valid {
+	if row, err := st.Reads.GetYouTubeWrite(ctx, 1); err != nil || row.Outcome != store.WriteUnanswered || row.VideoID.String != "e" || row.Position.Int64 != 2 || !row.EntryID.Valid {
 		t.Fatalf("recorded write %+v, %v, with the server's items %v, want an unanswered insert of e at 2 for its entry", row, err, ids)
 	}
 
@@ -326,7 +326,7 @@ func TestAPlaylistYouTubeOrdersItselfTakesYouTubesOrderUntilAnEdit(t *testing.T)
 	if report.Writes != 1 || !errors.Is(report.Failures[0].Err, youtube.ErrManualSortRequired) || f.videos("PLA") != "abc" {
 		t.Fatalf("report %+v with YouTube holding %q, want one refused write recorded and abc", report, f.videos("PLA"))
 	}
-	if state, err := st.Queries.GetPlaylistState(ctx, "PLA"); err != nil || state.Sort != store.SortAutomatic {
+	if state, err := st.Reads.GetPlaylistState(ctx, "PLA"); err != nil || state.Sort != store.SortAutomatic {
 		t.Fatalf("state %+v, %v, want the playlist sorted automatically", state, err)
 	}
 	afterTheLag(c)
@@ -343,7 +343,7 @@ func TestAPlaylistYouTubeOrdersItselfTakesYouTubesOrderUntilAnEdit(t *testing.T)
 	editOrder(t, mux, "PLA", "cabe")
 	afterTheLag(c)
 	mustRun(t, ctx, r, store.OutcomeOK)
-	if state, err := st.Queries.GetPlaylistState(ctx, "PLA"); err != nil || state.Sort != store.SortManual || f.videos("PLA") != "cabe" {
+	if state, err := st.Reads.GetPlaylistState(ctx, "PLA"); err != nil || state.Sort != store.SortManual || f.videos("PLA") != "cabe" {
 		t.Fatalf("state %+v, %v with YouTube holding %q, want cabe sorted manually", state, err, f.videos("PLA"))
 	}
 	settledOn(t, st, f, "PLA")
@@ -453,10 +453,10 @@ func TestAPlaylistTheAPIDeletesDuringItsPushSettlesTheWrite(t *testing.T) {
 	if report.Writes != 2 || f.videos("PLB") != "gf" {
 		t.Fatalf("report %+v with PLB holding %q, want PLA's write settled and PLB pushed", report, f.videos("PLB"))
 	}
-	if row, err := st.Queries.GetYouTubeWrite(ctx, 1); err != nil || row.Method != youtube.MethodPlaylistItemsDelete || row.Outcome != store.WriteAbsent {
+	if row, err := st.Reads.GetYouTubeWrite(ctx, 1); err != nil || row.Method != youtube.MethodPlaylistItemsDelete || row.Outcome != store.WriteAbsent {
 		t.Fatalf("PLA's write = %+v, %v, want the item delete settled as absent", row, err)
 	}
-	if spent, err := st.Queries.SumWriteUnits(ctx, youtube.QuotaDate(start)); err != nil || spent.Pending != 0 {
+	if spent, err := st.Reads.SumWriteUnits(ctx, youtube.QuotaDate(start)); err != nil || spent.Pending != 0 {
 		t.Fatalf("writes = %+v, %v, want none left pending", spent, err)
 	}
 }
@@ -483,8 +483,8 @@ func TestYouTubesQuotaRefusalOfAWriteEndsTheRun(t *testing.T) {
 	f.quota = f.units + 2
 
 	mustRun(t, ctx, r, store.OutcomeQuotaSpent)
-	state, err := st.Queries.GetPlaylistState(ctx, "PLA")
-	if row, rowErr := st.Queries.GetYouTubeWrite(ctx, 1); err != nil || rowErr != nil || state.UnansweredWriteID.Valid || row.Outcome != store.WriteQuotaSpent {
+	state, err := st.Reads.GetPlaylistState(ctx, "PLA")
+	if row, rowErr := st.Reads.GetYouTubeWrite(ctx, 1); err != nil || rowErr != nil || state.UnansweredWriteID.Valid || row.Outcome != store.WriteQuotaSpent {
 		t.Fatalf("state %+v, %v and write %+v, %v, want the refusal recorded and no write unanswered", state, err, row, rowErr)
 	}
 }
@@ -506,7 +506,7 @@ func TestACanceledRunSettlesTheWriteInFlight(t *testing.T) {
 	if report.Writes != 1 || f.videos("PLA") != "abe" || videos != "abef" || ids[2] == "" || ids[3] != "" {
 		t.Fatalf("report %+v with YouTube holding %q and the server %q as %v, want e made and recorded and f left", report, f.videos("PLA"), videos, ids)
 	}
-	if row, err := st.Queries.GetYouTubeWrite(context.Background(), 1); err != nil || row.Outcome != store.WriteApplied || row.ItemID != (sql.NullString{String: ids[2], Valid: true}) {
+	if row, err := st.Reads.GetYouTubeWrite(context.Background(), 1); err != nil || row.Outcome != store.WriteApplied || row.ItemID != (sql.NullString{String: ids[2], Valid: true}) {
 		t.Fatalf("recorded write %+v, %v, want the insert applied as %s", row, err, ids[2])
 	}
 }

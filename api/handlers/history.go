@@ -207,7 +207,7 @@ func (h *Handlers) readHistory(ctx context.Context) ([]ytdlp.HistoryEntry, error
 	}
 	err = h.store.InTx(ctx, func(tx *store.Tx) error {
 		return tx.RecordYouTubeSessionOK(ctx, generated.RecordYouTubeSessionOKParams{
-			CookieJar: sealed, ReadTs: sql.NullString{String: store.Timestamp(h.now()), Valid: true},
+			CookieJar: sealed, ReadTs: store.NullTime(h.now()),
 		})
 	})
 	if err != nil {
@@ -224,7 +224,7 @@ func (h *Handlers) readWith(ctx context.Context, jar string) ([]ytdlp.HistoryEnt
 	if errors.Is(err, ytdlp.ErrSignedOut) {
 		recorded := h.store.InTx(ctx, func(tx *store.Tx) error {
 			return tx.RecordYouTubeSessionRefused(ctx, generated.RecordYouTubeSessionRefusedParams{
-				ReadTs:    sql.NullString{String: store.Timestamp(h.now()), Valid: true},
+				ReadTs:    store.NullTime(h.now()),
 				LastError: sql.NullString{String: err.Error(), Valid: true},
 			})
 		})
@@ -293,15 +293,16 @@ func (h *Handlers) setSession(w http.ResponseWriter, r *http.Request) {
 		h.writeInternalError(w, r, err)
 		return
 	}
-	storedTs := store.Timestamp(h.now())
+	storedAt := store.Time(h.now())
 	err = h.store.InTx(ctx, func(tx *store.Tx) error {
-		return tx.SetYouTubeSession(ctx, generated.SetYouTubeSessionParams{CookieJar: sealed, StoredTs: storedTs})
+		return tx.SetYouTubeSession(ctx, generated.SetYouTubeSessionParams{CookieJar: sealed, StoredTs: storedAt})
 	})
 	if err != nil {
 		h.writeInternalError(w, r, err)
 		return
 	}
 	h.history.at, h.history.last = h.now(), entries
+	storedTs := store.Timestamp(storedAt.Time)
 	wire.JSON(w, http.StatusOK, youtubeSession{StoredTs: storedTs, LastOKTs: &storedTs})
 }
 
@@ -328,9 +329,9 @@ func sessionState(ctx context.Context, q *generated.Queries) (*youtubeSession, e
 		return nil, err
 	}
 	return &youtubeSession{
-		StoredTs:      row.StoredTs,
-		LastOKTs:      nullableText(row.LastOkTs),
-		LastRefusedTs: nullableText(row.LastRefusedTs),
+		StoredTs:      store.Timestamp(row.StoredTs.Time),
+		LastOKTs:      nullableTimestamp(row.LastOkTs),
+		LastRefusedTs: nullableTimestamp(row.LastRefusedTs),
 		LastError:     nullableText(row.LastError),
 	}, nil
 }

@@ -1,7 +1,10 @@
-// Command api is the ypl HTTP service. It holds a lock beside its database for
-// as long as it runs, so a second server on the same store waits for the first
-// to exit rather than syncing beside it. It applies its database migrations at
-// startup, syncs the channel's playlists as the channel YOUTUBE_CLIENT_ID,
+// Command api is the ypl HTTP service. It stores in the Postgres database that
+// POSTGRES_HOST, POSTGRES_PORT, POSTGRES_USERNAME, POSTGRES_PASSWORD and
+// POSTGRES_DB name, logged in as the database's app role, and holds a lock in
+// that database for as long as it runs, so a second server on the same store
+// waits for the first to exit rather than syncing beside it. It refuses a
+// database its migrations have not reached, which `ypl-api migrate` applies
+// logged in as the database's owner. It syncs the channel's playlists as the channel YOUTUBE_CLIENT_ID,
 // YOUTUBE_CLIENT_SECRET and YOUTUBE_REFRESH_TOKEN name, answers liveness and
 // readiness probes, logs JSON to stdout, and drains in-flight requests and the
 // sync on SIGINT or SIGTERM. The sync makes a full pass as it starts, then a
@@ -66,9 +69,21 @@ import (
 	"github.com/datapointchris/ypl/api/ytdlp"
 )
 
-// version is the release this server was built from, its image's sha- tag, set
-// at build time with -ldflags. A build that names none reports dev.
+// version names this build: its image's sha- tag, set at build time with
+// -ldflags. A build that names none reports dev.
 var version = "dev"
+
+// reportedVersion is the version this server answers and stamps on its spans.
+// A release's manifests label each pod with the app's version, and the
+// Deployment hands that label in as YPL_RELEASE_VERSION. So the server answers
+// the release tag, v and that version, whichever build the release pinned.
+// With no release behind it, the server answers its build's own version.
+func reportedVersion(build, release string) string {
+	if release == "" {
+		return build
+	}
+	return "v" + release
+}
 
 // shutdownGrace bounds how long in-flight requests get to finish after the
 // first SIGINT or SIGTERM. No playlist write, watch-history read or Data API
@@ -96,6 +111,13 @@ const leastSyncInterval = time.Minute
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	if len(os.Args) > 1 {
+		if err := command(context.Background(), os.Args[1:]); err != nil {
+			slog.Error("api command failed", "args", os.Args[1:], "err", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := start(context.Background()); err != nil {
 		slog.Error("api stopped", "err", err)
 		os.Exit(1)
@@ -111,12 +133,12 @@ const holdLimit = shutdownGrace + time.Minute
 // start reads the configuration before the port is bound, so a configuration
 // that refuses to start never answers a probe. It then binds the port and
 // holds requests while it takes the store's lock, waiting up to holdLimit for
-// another server to let it go, and opens the database, applying its
-// migrations. It then serves while the sync runs and the identity provider's
+// another server to let it go, and opens the database, refusing one its
+// migrations have not reached. It then serves while the sync runs and the identity provider's
 // discovery document and keys are read. /ready answers 200 once the store is
 // open and they are read, which is when a token can be verified.
 func start(ctx context.Context) error {
-	path, err := store.Path()
+	login, err := store.LoginFromEnv()
 	if err != nil {
 		return err
 	}
@@ -174,7 +196,8 @@ func start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	stopTracing, err := tracing.Start(ctx, version)
+	reported := reportedVersion(version, os.Getenv("YPL_RELEASE_VERSION"))
+	stopTracing, err := tracing.Start(ctx, reported)
 	if err != nil {
 		return err
 	}
@@ -206,26 +229,33 @@ func start(ctx context.Context) error {
 	// Both are set by work and read once run has returned, which is after work
 	// has, so the store outlives every request the drain let finish.
 	var st *store.Store
-	var release func()
+	var lock *store.ServerLock
 	work := func(ctx context.Context) {
 		var wg sync.WaitGroup
 		defer wg.Wait()
 		wg.Go(func() { provider.Run(ctx, slog.Default()) })
 		// A server stopped while it waits or opens is stopping, not failing.
 		var err error
-		if release, err = takeServerLock(ctx, path, hold); err != nil {
+		if lock, err = takeServerLock(ctx, login, hold); err != nil {
 			if ctx.Err() == nil {
 				fail(err)
 			}
 			return
 		}
-		if st, err = store.Open(ctx, path); err != nil {
+		wg.Go(func() {
+			select {
+			case err := <-lock.Lost():
+				fail(err)
+			case <-ctx.Done():
+			}
+		})
+		if st, err = store.Open(ctx, login, "ypl-api"); err != nil {
 			if ctx.Err() == nil {
 				fail(err)
 			}
 			return
 		}
-		slog.Info("database ready", "path", path)
+		slog.Info("database ready", "login", login.String())
 		// The door opens after the store, because it takes up the latest pause
 		// from it.
 		var door *ytdlp.Door
@@ -240,7 +270,7 @@ func start(ctx context.Context) error {
 		tally := enrich.NewTally()
 		edits := reconcile.NewEdits()
 		worker := reconcile.NewWorker(reconcile.NewRunner(st, syncChannel, tally, edits, interval), interval, slog.Default())
-		api := handlers.New(st, apiChannel, handlers.Sync{Edits: edits, Interval: interval}, version, slog.Default())
+		api := handlers.New(st, apiChannel, handlers.Sync{Edits: edits, Interval: interval}, reported, slog.Default())
 		api.CallDataAPIWith(dataAPIChannel)
 		drain := api.Drain
 		if door != nil {
@@ -265,10 +295,10 @@ func start(ctx context.Context) error {
 	}
 	err = run(ctx, ":"+envOr("PORT", "8080"), tracing.Handler(hold), work, hold.drain)
 	if st != nil {
-		_ = st.Close()
+		st.Close()
 	}
-	if release != nil {
-		release()
+	if lock != nil {
+		lock.Release()
 	}
 	if cause := context.Cause(ctx); err == nil && cause != nil {
 		return cause
@@ -276,18 +306,18 @@ func start(ctx context.Context) error {
 	return err
 }
 
-// takeServerLock takes the lock of the store at path, telling hold who it
-// waits on, and gives up after holdLimit naming the server that held it.
-func takeServerLock(ctx context.Context, path string, hold *storeHold) (func(), error) {
+// takeServerLock takes the lock of the store login reaches, telling hold who
+// it waits on, and gives up after holdLimit naming the server that held it.
+func takeServerLock(ctx context.Context, login store.Login, hold *storeHold) (*store.ServerLock, error) {
 	host, _ := os.Hostname()
-	holder := fmt.Sprintf("pid %d on %s since %s", os.Getpid(), host, store.Timestamp(time.Now()))
+	holder := fmt.Sprintf("ypl-api pid %d on %s since %s", os.Getpid(), host, store.Timestamp(time.Now()))
 	waitCtx, cancel := context.WithTimeout(ctx, holdLimit)
 	defer cancel()
-	release, err := store.TakeServerLock(waitCtx, path, holder, hold.waitingOn)
+	lock, err := store.TakeServerLock(waitCtx, login, holder, hold.waitingOn)
 	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 		return nil, fmt.Errorf("the server holding the store did not exit within %v: %w", holdLimit, err)
 	}
-	return release, err
+	return lock, err
 }
 
 // defaultClientIDPrefix starts the id of every person's CLI client whose tokens
